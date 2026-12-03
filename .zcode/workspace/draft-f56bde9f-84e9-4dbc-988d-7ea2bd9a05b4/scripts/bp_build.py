@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from openpyxl import load_workbook
 
-from bp import core, crops, labor, sources, summary
+from bp import core, crops, labor, livestock, sources, summary
 
 
 def main() -> None:
@@ -41,7 +41,9 @@ def main() -> None:
     crops.build_feed(wb)
     crops.build_recipe(wb)
     crops.build_mtz12(wb, a)
-    crops.build_mtz24(wb)
+    livestock.build_26(wb)
+    livestock.build_25(wb, a)
+    livestock.build_mtz24(wb)
     wb.calculation.fullCalcOnLoad = True
     wb.save(out)
     registry = {

@@ -615,21 +615,3 @@ def build_mtz12(wb, a):
     ws["J27"] = "А.С. Подберезский"
     ws["J27"].font = Font(name="Times New Roman", size=11)
     return ws
-
-
-def build_mtz24(wb):
-    """РАСЧЕТ МТЗ (животноводство): labels, guards and scratch; the feed cost is linked in the livestock stage."""
-    ws = wb[MTZ24]
-    ws.sheet_state = "visible"
-    ws["E4"], ws["H4"] = "2025г. (оценка)", "2027г. (план)"
-    for addr, guard in (("E8", "F8"), ("F12", "E12")):  # price per unit of the 2025 block
-        c = ws[addr]
-        if isinstance(c.value, str) and c.value.startswith("="):
-            c.value = f"=IF({guard}=0,0,{c.value[1:]})"
-    for r in range(8, 25):
-        c = ws[f"K{r}"]
-        if isinstance(c.value, str) and c.value.startswith("="):
-            c.value = f'=IF(G{r}=0,"х",{c.value[1:]})'
-    clear_block(ws, 7, "X", 14, "Z")
-    ws["F25"] = "А.С. Подберезский"
-    return ws

@@ -140,6 +140,26 @@ class EndToEnd(unittest.TestCase):
         self.assertIn(crops.VP, t13["AF11"].value)  # comparable prices come from the gross output sheet
         self.assertTrue(wb[crops.BAL]["F36"].value.startswith("=IF("))
 
+    def test_livestock_forms_bind_the_unit_costs_to_the_core_forms(self):
+        """Milk cost and cost of the live weight come from the calculator (7.4); МТЗ 24 reads the cost sheet 25."""
+        from bp import livestock
+        wb = load_workbook(self.build)
+        for name in (livestock.C25, livestock.W26, livestock.MTZ24):
+            self.assertEqual(wb[name].sheet_state, "visible", name)
+        c25 = wb[livestock.C25]
+        self.assertEqual(c25["W9"].value, f"={ref(livestock.COST74, 'I18')}")
+        self.assertIn(ref(livestock.COST74, "H19"), c25["W12"].value)  # the gain cost is solved from the calculator
+        self.assertIn(q(sources.ASM), c25["F28"].value)  # social contributions at the rate of the whole plan
+        self.assertIn(ref(livestock.FEED, "E15"), c25["G28"].value)
+        w26 = wb[livestock.W26]
+        self.assertEqual(w26["C11"].value, "=SUM(C12:C15)")
+        self.assertEqual(w26["C18"].value, "=C16-C17")  # the opening stock is counted once
+        self.assertIn(ref(livestock.C25, "W11"), w26["E12"].value)
+        self.assertIn(ref(livestock.C25, "W12"), w26["E13"].value)
+        mtz = wb[livestock.MTZ24]
+        self.assertEqual(mtz["J24"].value, "=J21+J23")
+        self.assertIn(livestock.C25, mtz["J8"].value)
+
     def test_control_figures_after_recalculation(self):
         recalc = TMP / "build_recalc.xlsx"
         launcher = Path.home() / ".zcode" / "cli" / "plugins" / "cache" / "zcode-plugins-official" / "spreadsheets"
