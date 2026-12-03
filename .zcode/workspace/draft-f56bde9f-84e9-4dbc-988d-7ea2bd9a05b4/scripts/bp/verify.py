@@ -1,0 +1,185 @@
+"""Check control figures of the recalculated build against the targets.
+
+usage: python -I scripts/bp/verify.py work/build_recalc.xlsx work/build.registry.json work/verify_report.txt
+"""
+import json
+import sys
+
+from openpyxl import load_workbook
+
+sys.stdout.reconfigure(encoding="utf-8")
+
+ERRORS = ("#DIV/0!", "#REF!", "#VALUE!", "#NAME?", "#N/A", "#NUM!", "#NULL!", "Err:")
+
+REV75, COST74, FIN76, PLAN77 = "ВЫРУЧКА ТОВАРН 7.5", "СЕБЕСТ ТОВАРНОЙ 7.4", "ФИН ПЛАН 7.6", "ПЛАН РЕАЛИЗ 7.7"
+ASM, FACT = "К_ДОПУЩЕНИЯ 2027", "К_ФАКТ 2026"
+BUILT = (REV75, COST74, FIN76, PLAN77, ASM, FACT, "ВЫРУЧКА 2027", "СЕБЕСТОИМОСТЬ 2027", "ПРИБЫЛЬ ОТ РЕАЛИЗАЦИИ 2027",
+         "ПРИБЫЛЬ 54", "ТРУД 37", "ПЛАН ПО ЗП", "ОСНОВНЫЕ ПОКАЗАТЕЛИ 6.8", "ТАБЛИЦА 13", "ВП2026")
+
+
+def main() -> None:
+    path, reg_path, out = sys.argv[1:4]
+    wb = load_workbook(path, data_only=True)
+    reg = json.loads(open(reg_path, encoding="utf-8").read())
+    asm, facts = reg["asm"], reg["facts"]
+    lines, failures = [], 0
+
+    def v(sheet, addr):
+        return wb[sheet][addr].value
+
+    def check(label, value, expected, tol=0.05):
+        nonlocal failures
+        ok = isinstance(value, (int, float)) and abs(value - expected) <= tol
+        failures += 0 if ok else 1
+        shown = f"{value:.4f}" if isinstance(value, (int, float)) else repr(value)
+        lines.append(f"{'OK  ' if ok else 'FAIL'} {label:<70} {shown:>14}  (ожидание {expected}, допуск {tol})")
+
+    def show(label, value):
+        shown = f"{value:.4f}" if isinstance(value, (int, float)) else repr(value)
+        lines.append(f"     {label:<70} {shown:>14}")
+
+    lines.append("=== 7.5 Выручка ===")
+    for addr, name, exp in (("U8", "пшеница", 900 * 450 * 1.1 / 1000), ("U10", "тритикале", 675 * 320 * 1.1 / 1000),
+                            ("U13", "соя", 340 * 1150 * 1.1 / 1000), ("U15", "рапс", 1986.336), ("U19", "молоко", 11378.485),
+                            ("U20", "мясо", 2846.42), ("U25", "работы и услуги", 7.68), ("U7", "растениеводство", 3099.62),
+                            ("U17", "животноводство", 14224.9), ("U23", "прочее", 7.68)):
+        check(f"7.5!{addr} {name}", v(REV75, addr), exp, 0.15)
+    check("7.5!U29 выручка итого (контроль 17 332)", v(REV75, "U29"), 17332.2, 0.1)
+    check("7.5!U33 отклонение от калькулятора (допуск 0,1)", v(REV75, "U33"), 0.0, 0.1)
+    check("7.5!U35 рентабельность продаж, %", v(REV75, "U35"), 3.3, 0.05)
+    check("7.5!F29 выручка 2026 оценка", v(REV75, "F29"), 16387, 0.5)
+    check("7.5!AQ19 цена молока б/НДС, тыс. руб./т (для СВОД 21!E21)", v(REV75, "AQ19"), 1.12625, 0.001)
+
+    lines.append("=== 7.4 Себестоимость ===")
+    check("7.4!I27 себестоимость итого (контроль 15 178)", v(COST74, "I27"), 15177.91, 0.1)
+    check("7.4!I31 отклонение от калькулятора", v(COST74, "I31"), 0.0, 0.15)
+    check("7.4!I27 против контроля ТЗ", v(COST74, "I27"), 15178, 0.1)
+    check("7.4!F27 себестоимость 2026 оценка", v(COST74, "F27"), 14532, 0.5)
+
+    lines.append("=== 7.6 Финплан ===")
+    for addr, exp in (("C37", 17332.2), ("D37", 15177.91), ("F37", 578.0), ("G37", 3.33)):
+        check(f"7.6!{addr}", v(FIN76, addr), exp, 0.1)
+    for qi, addr in enumerate(("F15", "F25", "F33")):
+        show(f"7.6!{addr} прибыль за год по группе {qi + 1}", v(FIN76, addr))
+    for addr in ("F38", "F39", "F40", "F41"):
+        show(f"7.6!{addr} прибыль за квартал", v(FIN76, addr))
+
+    lines.append("=== 7.7 Помесячно ===")
+    for addr, exp in (("C33", 17332.2), ("C35", 15177.91), ("C40", 1576.2), ("C46", 578.0)):
+        check(f"7.7!{addr}", v(PLAN77, addr), exp, 0.1)
+    for addr in ("B33", "C33", "T34", "B35", "C35", "T36", "B40", "C40", "T41", "B46", "C46", "T47"):
+        show(f"7.7!{addr}", v(PLAN77, addr))
+    check("7.7!C52 остаток ДС на начало года", v(PLAN77, "C52"), 88.6, 0.01)
+
+    lines.append("=== К_ФАКТ 2026 ===")
+    tot = facts["by_product"]["total"]["row"]
+    for col, exp in zip("DGH", (16387, 14532, 365)):
+        check(f"К_ФАКТ!{col}{tot} итог по продуктам", v(FACT, f"{col}{tot}"), exp, 0.5)
+    for prod, row in facts["by_product"].items():
+        show(f"К_ФАКТ {prod}: кол-во / выручка с НДС / с-с / прибыль",
+             [v(FACT, f"{c}{row['row']}") for c in "BDFGH"])
+
+    lines.append("=== К_ДОПУЩЕНИЯ 2027 ===")
+    for key, exp, tol in (("rev_total", 17332.2, 0.1), ("cost_total", 15177.91, 0.1), ("vat_total", 1576.2, 0.1),
+                          ("profit_total", 578.0, 0.1), ("w_dev", -0.0775, 0.01)):
+        check(f"допущение {key}", v(ASM, f"C{asm[key]}"), exp, tol)
+    for i, col in enumerate("EHKN"):  # March, June, September, December
+        check(f"ЗП нарастающим итогом, квартал {i + 1}", v(ASM, f"{col}{asm['wage_chk']}"), (3050, 3120, 3185, 3264)[i], 0.5)
+        check(f"численность нарастающим итогом, квартал {i + 1}", v(ASM, f"{col}{asm['hc_chk']}"), (176.3, 179.3, 180.9, 181.7)[i], 0.05)
+    for key in ("br_profit", "br_net", "br_other", "smeta", "inv_inc", "inv_exp", "lease_sub", "lease_pay", "interest", "subsidy"):
+        show(f"мост {key}: I II III IV год", [v(ASM, f"{c}{asm[key]}") for c in "CDEFG"])
+    for key in ("fund_all_m", "contrib_m", "cost_m", "output_m", "vp_cur_m", "mat_all_m", "va_m", "invest_m"):
+        show(f"год всего {key}", v(ASM, f"O{asm[key]}"))
+    show("VA на 1 работающего за год", v(ASM, f"O{asm['va_m']}") / 181.7)
+    show("контроль инвестиций", v(ASM, f"O{asm['invest_m'] + 1}"))
+
+    # monthly 2026 estimate: cumulative figures of the presentation
+    month = facts["month"]
+    for i, col in enumerate("EHKN"):
+        n = 3 * i + 3
+        check(f"2026 оценка: выручка нарастающим итогом, мес. {n}", v(FACT, f"{col}{month['chk_rev']}"), (3292, 6945, 13252, 16387)[i], 0.5)
+        check(f"2026 оценка: численность нарастающим итогом, мес. {n}", v(FACT, f"{col}{month['chk_hc']}"), (147.9, 151.3, 153.4, 154.0)[i], 0.05)
+        check(f"2026 оценка: заработная плата нарастающим итогом, мес. {n}", v(FACT, f"{col}{month['chk_wage']}"), (2775.1, 2806.6, 2980.7, 2972.6)[i], 0.5)
+        check(f"2026 оценка: прибыль от реализации нарастающим итогом, мес. {n}", v(FACT, f"{col}{month['chk_profit']}"), (6, 55, 368, 365)[i], 0.05)
+        check(f"2026 оценка: себестоимость нарастающим итогом, мес. {n}", v(FACT, f"{col}{month['chk_cost']}"), (2957, 6195, 11557, 14532)[i], 0.5)
+    show("2026 оценка: выручка на 1 работающего (презентация: 22,3 / 45,9 / 86,4 / 105,0)",
+         [v(FACT, f"{c}{month['chk_rev_emp']}") for c in "EHKN"])
+
+    lines.append("=== ПРИБЫЛЬ 54 ===")
+    for addr, exp, tol in (("E6", 17332.2, 0.1), ("E7", 1576.2, 0.1), ("E9", 15177.91, 0.1), ("E11", 578.0, 0.1),
+                           ("E25", 342, 0.001), ("F25", 32, 0.001), ("G25", 80, 0.001), ("H25", 318, 0.001),
+                           ("D6", 16387, 0.5), ("D7", 1490, 0.5), ("D9", 14532, 0.5), ("D11", 365, 0.05), ("D25", 94, 0.001),
+                           ("E31", 3.3, 0.05), ("E30", 3.8, 0.05), ("D31", 2.2, 0.05)):
+        check(f"54!{addr}", v("ПРИБЫЛЬ 54", addr), exp, tol)
+    for addr in ("E12", "E13", "E14", "E15", "E16", "E17", "E18", "E19", "E20", "D12", "D13", "D14", "D15", "E28"):
+        show(f"54!{addr}", v("ПРИБЫЛЬ 54", addr))
+
+    lines.append("=== ТРУД 37 / ПЛАН ПО ЗП ===")
+    for addr, exp, tol in (("E7", 181.7, 0.05), ("E24", 7200.8, 0.5), ("E26", 84, 0.5), ("E27", 3264.0, 0.5),
+                           ("F7", 176.3, 0.05), ("G7", 179.3, 0.05), ("H7", 180.9, 0.05),
+                           ("F27", 3050, 0.5), ("G27", 3120, 0.5), ("H27", 3185, 0.5),
+                           ("D7", 154.0, 0.05), ("D27", 2972.6, 0.5)):
+        check(f"37!{addr}", v("ТРУД 37", addr), exp, tol)
+    zp = reg["zp"]
+    check("ПЛАН ПО ЗП: ЗП 2027 год", v("ПЛАН ПО ЗП", f"Y{zp['y2027']['wage']}"), 3264.0, 0.5)
+    check("ПЛАН ПО ЗП: численность 2027 год", v("ПЛАН ПО ЗП", f"Y{zp['y2027']['hc']}"), 181.7, 0.05)
+    check("ПЛАН ПО ЗП: ЗП 2026 год", v("ПЛАН ПО ЗП", f"Y{zp['y2026']['wage']}"), 2972.6, 0.5)
+    check("ПЛАН ПО ЗП: численность 2026 год", v("ПЛАН ПО ЗП", f"Y{zp['y2026']['hc']}"), 154.0, 0.05)
+    check("ПЛАН ПО ЗП: выручка 2027 год", v("ПЛАН ПО ЗП", f"Y{zp['y2027']['rev']}"), 17332.2, 0.1)
+    show("ПЛАН ПО ЗП: удельный вес ФЗП в выручке 2027, % (год)", v("ПЛАН ПО ЗП", f"Y{zp['y2027']['rev'] + 1}"))
+
+    S68, T13, VP = "ОСНОВНЫЕ ПОКАЗАТЕЛИ 6.8", "ТАБЛИЦА 13", "ВП2026"
+    lines.append("=== ВП2026 ===")
+    for addr in ("I13", "K13", "I39", "K39", "I40", "K40", "L40"):
+        show(f"ВП2026!{addr}", v(VP, addr))
+    check("ВП2026!K40 против формы сх (21 242): отклонение", v(VP, "K40") - 21242, 0.0, 250.0)
+
+    lines.append("=== ТАБЛИЦА 13 ===")
+    for addr, exp, tol in (("E55", 17332.1, 0.1), ("D55", 16387, 0.5), ("E60", 15177.91, 0.1), ("D60", 14532, 0.5),
+                           ("E65", 578.0, 0.1), ("D65", 365, 0.05), ("E76", 342, 0.001), ("D76", 94, 0.001),
+                           ("E78", 3.3, 0.05), ("D78", 2.2, 0.05), ("E77", 3.8, 0.05),
+                           ("E90", 181.7, 0.05), ("D90", 154.0, 0.05), ("E91", 3264.0, 0.5), ("D91", 2972.6, 0.5),
+                           ("E57", 95.4, 0.05), ("D57", 105.0, 0.05), ("E64", 21.1, 0.05), ("D64", 23.6, 0.05),
+                           ("E106", 12412, 0.01), ("AC55", 17332.1, 0.1), ("E46", v(VP, "K40"), 0.001),
+                           ("E81", 7200.8, 0.5), ("E95", 7116.8, 0.5), ("E97", 84, 0.5), ("E99", 800, 0.5),
+                           ("E103", 700, 0.5), ("D68", 704.4, 0.05), ("D75", -610.4, 0.05)):
+        check(f"Т13!{addr}", v(T13, addr), exp, tol)
+    for addr in ("K55", "Q55", "W55", "AC55", "K60", "Q60", "W60", "AC60", "K65", "Q65", "W65", "AC65", "K76", "Q76", "W76",
+                 "E45", "E54", "E63", "E79", "E82", "E84", "D54", "D63", "D79", "D81", "F51"):
+        show(f"Т13!{addr}", v(T13, addr))
+    for col, exp in zip(("K", "Q", "W", "AC"), (32, 80, 318, 342)):  # net profit cumulative by quarter
+        check(f"Т13!{col}76 чистая прибыль нарастающим итогом", v(T13, f"{col}76"), exp, 0.001)
+
+    lines.append("=== ОСНОВНЫЕ ПОКАЗАТЕЛИ 6.8 ===")
+    for addr, exp, tol in (("E43", 17332.1, 0.1), ("D43", 16387, 0.5), ("E46", 15177.91, 0.1), ("D46", 14532, 0.5),
+                           ("E47", 578.0, 0.1), ("D47", 365, 0.05), ("E50", 342, 0.001), ("D50", 94, 0.001),
+                           ("E51", 181.7, 0.05), ("D51", 154.0, 0.05), ("E52", 3264.0, 0.5), ("D52", 2972.6, 0.5),
+                           ("E53", 95.4, 0.05), ("D53", 105.0, 0.05), ("E60", 21.1, 0.05), ("D60", 23.6, 0.05),
+                           ("E61", 12412, 0.01), ("E40", v(VP, "K40"), 0.001), ("E49", 3.8, 0.05), ("D49", 2.5, 0.05),
+                           ("E8", 9021, 1.0), ("D8", 8758, 0.5), ("E12", 776.9, 0.05), ("D12", 684.0, 0.05)):
+        check(f"6.8!{addr}", v(S68, addr), exp, tol)
+    for addr in ("F43", "G43", "H43", "I43", "F47", "G47", "H47", "F50", "G50", "H50", "F53", "G53", "H53", "I53",
+                 "E38", "F38", "G38", "H38", "E40", "F40", "G40", "H40", "F60", "G60", "H60", "E48"):
+        show(f"6.8!{addr}", v(S68, addr))
+
+    lines.append("=== Ошибки в пересобранных листах ===")
+    n_err = 0
+    for name in BUILT:
+        ws = wb[name]
+        for row in ws.iter_rows():
+            for c in row:
+                if isinstance(c.value, str) and any(c.value.startswith(e) for e in ERRORS):
+                    n_err += 1
+                    if n_err <= 20:
+                        lines.append(f"FAIL {name}!{c.coordinate} = {c.value}")
+    lines.append(f"всего ячеек с ошибками: {n_err}")
+    failures += n_err
+
+    lines.append(f"\nИТОГО: {'ВСЕ КОНТРОЛИ ПРОЙДЕНЫ' if failures == 0 else f'ОШИБОК: {failures}'}")
+    open(out, "w", encoding="utf-8").write("\n".join(lines))
+    print(lines[-1])
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()
