@@ -922,5 +922,24 @@ def build_assumptions(wb, fx_obj: Facts) -> Asm:
             style_cell(ws, f"{col}{r}", "#,##0", fill="FFFFF2CC")
         a.row[key + "_m"] = r
         r += 1
+    r += 1
+
+    # ---- 10. seasonality of the crop material costs (assumption: cumulative shares of the year at the end of the period)
+    r = _section(ws, r, "10. Сезонность материальных затрат растениеводства — накопленная доля годовой суммы (допущение по технологиям возделывания)")
+    for col, txt in zip("CDE", ("1 квартал", "1 полугодие", "9 месяцев")):
+        ws[f"{col}{r}"] = txt
+        style_header(ws, f"{col}{r}")
+    r += 1
+    for key, label, vals in (("mat_q", "Удобрения, средства защиты растений, семена", (0.25, 0.85, 0.90)),
+                             ("fuel_q", "Нефтепродукты (ГСМ)", (0.15, 0.60, 0.90)),
+                             ("works_q", "Работы и услуги сторонних организаций", (0.20, 0.70, 0.95)),
+                             ("el_q", "Электроэнергия (расход 2027 г. по кварталам — оценка филиала: 320,3 / 212 / 266 / остальное)", (0.269, 0.481, 0.747))):
+        ws[f"B{r}"] = label
+        style_cell(ws, f"B{r}", align="left")
+        for col, val in zip("CDE", vals):
+            ws[f"{col}{r}"] = val
+            style_cell(ws, f"{col}{r}", "0.000", fill="FFFFF2CC")
+        a.row[key] = r
+        r += 1
     ws.freeze_panes = "C3"
     return a

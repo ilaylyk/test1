@@ -13,8 +13,14 @@ ERRORS = ("#DIV/0!", "#REF!", "#VALUE!", "#NAME?", "#N/A", "#NUM!", "#NULL!", "E
 
 REV75, COST74, FIN76, PLAN77 = "ВЫРУЧКА ТОВАРН 7.5", "СЕБЕСТ ТОВАРНОЙ 7.4", "ФИН ПЛАН 7.6", "ПЛАН РЕАЛИЗ 7.7"
 ASM, FACT = "К_ДОПУЩЕНИЯ 2027", "К_ФАКТ 2026"
+Q74, Q75 = ("M", "Q", "U"), ("Y", "AC", "AG")  # quarter columns of 7.4 / 7.5 (values of the quarter itself)
+T11, T23, T13C = "РЕАЛИЗАЦИЯ РАСТЕНИЕВОДСТВА 11", "ПРОГРАММА РЕАЛИЗАЦИИ ЖИВОТН. 23", "ПРОИЗВОДСТВО И СБСТ РАСТЕН. 13"
+NZP, VSP, BAL, FEED, RECIPE = ("НЕЗАВЕРШЕННОЕ ПРОИЗВОДСТВО 16", "ВСПОМОГАТЕЛЬНОЕ РАСТЕНИЕВОДСТВО", "БАЛАНС ПРОДУКЦИИ РАСТЕН. 17",
+                               "РАСЧЕТ ПОТРЕБНОСТИ В КОРМАХ", "рецепт комбикорма")
+MTZ12, MTZ24 = "РАСЧЕТ МТЗ + ДОРАБОТКА 12", "РАСЧЕТ МТЗ растениеводство 24"
 BUILT = (REV75, COST74, FIN76, PLAN77, ASM, FACT, "ВЫРУЧКА 2027", "СЕБЕСТОИМОСТЬ 2027", "ПРИБЫЛЬ ОТ РЕАЛИЗАЦИИ 2027",
-         "ПРИБЫЛЬ 54", "ТРУД 37", "ПЛАН ПО ЗП", "ОСНОВНЫЕ ПОКАЗАТЕЛИ 6.8", "ТАБЛИЦА 13", "ВП2026")
+         "ПРИБЫЛЬ 54", "ТРУД 37", "ПЛАН ПО ЗП", "ОСНОВНЫЕ ПОКАЗАТЕЛИ 6.8", "ТАБЛИЦА 13", "ВП2026",
+         T11, T23, T13C, NZP, VSP, BAL, FEED, RECIPE, MTZ12, MTZ24)
 
 
 def main() -> None:
@@ -161,6 +167,45 @@ def main() -> None:
     for addr in ("F43", "G43", "H43", "I43", "F47", "G47", "H47", "F50", "G50", "H50", "F53", "G53", "H53", "I53",
                  "E38", "F38", "G38", "H38", "E40", "F40", "G40", "H40", "F60", "G60", "H60", "E48"):
         show(f"6.8!{addr}", v(S68, addr))
+
+    lines.append("=== Растениеводство: 11, 23, 13, 16, 17, корма ===")
+    crops_row = facts["by_product"]["crops"]["row"]
+    check("11!F29 себестоимость 2026 оценка = К_ФАКТ (растениеводство)", v(T11, "F29"), v(FACT, f"G{crops_row}"), 0.01)
+    check("11!G29 выручка 2026 оценка без НДС = К_ФАКТ", v(T11, "G29"), v(FACT, f"F{crops_row}"), 0.01)
+    check("11!J29 себестоимость 2027 = 7.4!I7", v(T11, "J29"), v(COST74, "I7"), 0.001)
+    net = lambda rows: sum((v(REV75, f"G{r}") or 0) * (v(REV75, f"T{r}") or 0) / 1000 for r in rows)
+    check("11!K29 выручка 2027 без НДС = количество x цена б/НДС (7.5)", v(T11, "K29"), net(range(8, 17)), 0.01)
+    m77_9 = ("F", "G", "H", "J", "K", "L", "N", "O", "P")  # January..September of 7.7 (monthly values)
+    sum9 = lambda r: sum(v(PLAN77, f"{c}{r}") or 0 for c in m77_9)
+    check("11!L29 прибыль 2027 = 7.7!C48 (прибыль растениеводства за год)", v(T11, "L29"), v(PLAN77, "C48"), 0.05)
+    check("11!X29 прибыль за 9 месяцев = сумма месяцев 7.7 (стр. 48)", v(T11, "X29"), sum9(48), 0.1)
+    for qi, c11 in enumerate(("O", "S", "W")):  # revenue without VAT, cumulative: quarter columns of 7.5 are summed
+        gross = sum(v(REV75, f"{c}7") or 0 for c in Q75[: qi + 1])
+        check(f"11!{c11}29 выручка без НДС нарастающим итогом = 7.5 (кварталы с НДС) / 1.1", v(T11, f"{c11}29"), gross / 1.1, 0.6)
+        cost = sum(v(COST74, f"{c}7") or 0 for c in Q74[: qi + 1])
+        check(f"11!{('N', 'R', 'V')[qi]}29 себестоимость нарастающим итогом = 7.4", v(T11, f"{'NRV'[qi]}29"), cost, 0.001)
+        check(f"23!{'NRV'[qi]}13 себестоимость нарастающим итогом = 7.4 (животноводство)", v(T23, f"{'NRV'[qi]}13"),
+              sum(v(COST74, f"{c}{x}") or 0 for c in Q74[: qi + 1] for x in (18, 19)), 0.001)
+        check(f"23!{'OSW'[qi]}13 выручка без НДС нарастающим итогом = 7.5 (с НДС) / 1.1", v(T23, f"{'OSW'[qi]}13"),
+              sum(v(REV75, f"{c}17") or 0 for c in Q75[: qi + 1]) / 1.1, 0.8)
+    check("11!J33 счёт 26 за год = 7.7!C45", v(T11, "J33"), v(PLAN77, "C45"), 0.001)
+    check("23!K13 выручка 2027 без НДС = количество x цена б/НДС (7.5)", v(T23, "K13"), net((19, 20)), 0.01)
+    check("23!L13 прибыль 2027 = 7.7!C49 (прибыль животноводства за год)", v(T23, "L13"), v(PLAN77, "C49"), 0.05)
+    check("23!X13 прибыль за 9 месяцев = сумма месяцев 7.7 (стр. 49)", v(T23, "X13"), sum9(49), 0.1)
+    check("23!J13 себестоимость 2027 = 7.4!I17", v(T23, "J13"), v(COST74, "I17"), 0.001)
+    check("23!F13 себестоимость 2026 оценка = К_ФАКТ (молоко + мясо)", v(T23, "F13"),
+          v(FACT, f"G{facts['by_product']['milk']['row']}") + v(FACT, f"G{facts['by_product']['meat']['row']}"), 0.01)
+    for addr, exp, tol in ((f"{T13C}!D9", 900, 0.01), (f"{T13C}!G9", 4895, 0.01), (f"{T13C}!D43", 3595, 0.01),
+                           (f"{T13C}!I11", v(VP, "K15"), 0.2), (f"{T13C}!I13", v(VP, "K16"), 0.2), (f"{T13C}!I21", v(VP, "K20"), 0.2),
+                           (f"{T13C}!I22", v(VP, "K19"), 0.2), (f"{T13C}!I24", v(VP, "K30"), 0.2), (f"{T13C}!I33", v(VP, "K26"), 0.2),
+                           (f"{T13C}!I39", v(VP, "K33"), 0.2), (f"{T13C}!I50", v(VP, "K25"), 0.2)):
+        check(f"13!{addr.split('!')[1]} валовая продукция культуры = ВП2026", v(*addr.split("!")), exp, tol)
+    for addr in (f"{BAL}!F35", f"{BAL}!F36"):
+        failures += 0 if v(*addr.split("!")) == "OK" else 1
+        lines.append(f"{'OK  ' if v(*addr.split('!')) == 'OK' else 'FAIL'} 17!{addr.split('!')[1]} контроль баланса продукции: {v(*addr.split('!'))}")
+    for addr in (f"{FEED}!F5", f"{FEED}!F21", f"{FEED}!E46", f"{NZP}!D22", f"{MTZ12}!J22", f"{T13C}!J55", f"{RECIPE}!D38", f"{RECIPE}!J38"):
+        failures += 0 if isinstance(v(*addr.split("!")), (int, float)) else 1
+        lines.append(f"{'OK  ' if isinstance(v(*addr.split('!')), (int, float)) else 'FAIL'} {addr} = {v(*addr.split('!'))}")
 
     lines.append("=== Ошибки в пересобранных листах ===")
     n_err = 0

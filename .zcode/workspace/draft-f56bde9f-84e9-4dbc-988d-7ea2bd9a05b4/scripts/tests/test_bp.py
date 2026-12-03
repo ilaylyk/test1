@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from bp import sources  # noqa: E402
 from bp import summary  # noqa: E402
+from bp.common import q, ref  # noqa: E402
 
 SRC = ROOT / "inputs" / "bp2027.xlsx"
 CALC = ROOT / "inputs" / "calc.xlsx"
@@ -50,6 +51,23 @@ class PureHelpers(unittest.TestCase):
         # cumulative columns: I = Jan..Feb, K = Q1, M = Jan..Apr, ..., W = 9 months, ..., AC = year
         self.assertEqual(summary.TQ, [summary.TC[2], summary.TC[5], summary.TC[8], summary.TC[11]])
         self.assertEqual(summary.ROWS_68[43], 6)  # revenue row of 6.8 reads row 6 of ПРИБЫЛЬ 54
+
+    def test_relink_maps_old_workbooks_with_row_shifts(self):
+        from bp import crops
+        vsp = crops.EXT_REF.sub(crops._mapper(crops.T13C, 11), "=ROUND('[2]вспомог растен'!G11/1000,1)")
+        self.assertEqual(vsp, f"=ROUND({q(crops.VSP)}!G10/1000,1)")  # the auxiliary sheet is one row shorter above row 18
+        own = crops.EXT_REF.sub(crops._mapper(crops.T13C, 21), "=ROUND(415/('[2]табл 13'!$D$9/2)*'[2]табл 13'!D20,1)")
+        self.assertEqual(own, f"=ROUND(415/({q(crops.T13C)}!$D$10/2)*{q(crops.T13C)}!D21,1)")  # old «табл 13» had a row more
+        same = crops.EXT_REF.sub(crops._mapper(crops.T13C, 11), "=ROUND('[2]мин удобрения'!V9/1.2,2)")
+        self.assertEqual(same, f"=ROUND({q(crops.UD)}!V9/1.2,2)")
+        self.assertIsNone(crops.EXT_REF.search("='РАСТЕНИЕВОДСТВО 4'!N10+'РАСТЕНИЕВОДСТВО 4'!N13"))
+
+    def test_balance_rows_reference_existing_tables(self):
+        from bp import crops
+        for row, d in crops.BAL_ROWS.items():
+            self.assertIn(d.get("kind"), ("stock", "feed", "seeds", None))
+            if d.get("price"):
+                self.assertIn("cost", d)
 
 
 @unittest.skipUnless(SRC.exists() and CALC.exists(), "source files are not available")
@@ -97,6 +115,30 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("$AC$121", ws.print_area)
         self.assertEqual(ws["AB6"].value, "дек")
         self.assertEqual(ws["AC6"].value, "январь-декабрь")
+
+    def test_crop_forms_are_relinked_and_close_with_the_core_forms(self):
+        """No references to the workbooks of previous years; totals of 11 / 23 read 7.4 / 7.5; table 13 counts material costs once."""
+        import re
+        from bp import crops
+        left = self.registry["external_left"]
+        rebuilt = (crops.T11, crops.T23, crops.T13C, crops.NZP, crops.VSP, crops.BAL, crops.FEED, crops.RECIPE, crops.MTZ12, crops.MTZ24)
+        self.assertFalse([x for x in left if x.split("!")[0] in rebuilt])
+        wb = load_workbook(self.build)
+        for name in rebuilt:
+            self.assertEqual(wb[name].sheet_state, "visible", name)
+            for row in wb[name].iter_rows():
+                for c in row:
+                    if isinstance(c.value, str) and c.value.startswith("="):
+                        self.assertIsNone(re.search(r"\[\d+\]", c.value), f"{name}!{c.coordinate}")
+                        self.assertNotIn("#REF!", c.value, f"{name}!{c.coordinate}")
+        t11 = wb[crops.T11]
+        self.assertEqual(t11["K8"].value, f"=I8*{ref(crops.REV75, '$T$8')}/1000")
+        self.assertIn(crops.COST74, t11["N8"].value)  # cost of the quarter from 7.4
+        t13 = wb[crops.T13C]
+        self.assertIn("K11+P11+Q11+U11+AE11", t13["J11"].value)
+        self.assertIn("R11+S11+T11+AA11+AD11", t13["K11"].value)
+        self.assertIn(crops.VP, t13["AF11"].value)  # comparable prices come from the gross output sheet
+        self.assertTrue(wb[crops.BAL]["F36"].value.startswith("=IF("))
 
     def test_control_figures_after_recalculation(self):
         recalc = TMP / "build_recalc.xlsx"
