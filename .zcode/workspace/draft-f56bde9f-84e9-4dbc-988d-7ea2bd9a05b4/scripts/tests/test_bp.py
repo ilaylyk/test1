@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 from openpyxl import load_workbook
+from openpyxl.utils import get_column_letter
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -159,6 +160,67 @@ class EndToEnd(unittest.TestCase):
         mtz = wb[livestock.MTZ24]
         self.assertEqual(mtz["J24"].value, "=J21+J23")
         self.assertIn(livestock.C25, mtz["J8"].value)
+
+    def test_cash_budget_and_cost_forms_bind_to_the_core_forms(self):
+        """The cash budget reads 7.5, ПРИБЫЛЬ 54 and the purchases plan; cumulative rows sum the month columns only;
+        51–53 repeat ТАБЛИЦА 13 (the cumulative columns K / Q / W of it are the quarters)."""
+        import re
+        from bp import cash, misc
+        wb = load_workbook(self.build)
+        rows, purch, forms = self.registry["cash_rows"], self.registry["purch"], self.registry["forms"]
+        visible = (cash.CASH_M, cash.CASH_Y, misc.F51, misc.F52, misc.F53, misc.F55, misc.F47, misc.F48, misc.F49, misc.ZP, misc.TRUD)
+        for name in visible:
+            self.assertEqual(wb[name].sheet_state, "visible", name)
+        self.assertEqual(wb[cash.PURCH].sheet_state, "hidden")
+        ws = wb[cash.CASH_M]
+        self.assertEqual(ws[f"G{rows['revenue']}"].value, f"={ref(cash.REV75, 'V29')}")
+        self.assertEqual(ws[f"K{rows['revenue_c']}"].value, f"=I{rows['revenue_c']}+K{rows['revenue']}")  # month by month: no quarter column inside a range
+        self.assertIn(q(sources.ASM), ws[f"G{rows['subsidy']}"].value)  # monthly state support: the quarterly series of the assumptions / 3
+        self.assertTrue(ws[f"G{rows['subsidy']}"].value.endswith("/3"))
+        self.assertIn(q(cash.T13), ws[f"C{rows['payroll']}"].value)
+        self.assertIn(q(cash.PURCH), ws[f"G{rows['purch']}"].value)
+        self.assertIn(q(sources.ASM), ws[f"D{rows['cash0']}"].value)
+        helper = wb[cash.PURCH]
+        first, last, key_col = purch["first"], purch["last"], get_column_letter(cash.P_KEY)
+        self.assertIn(f"${key_col}${first}:${key_col}${last}", helper[f"G{purch['rows']['zoo']}"].value)
+        repair = [it for it in purch["items"] if it[1] == "eng" and str(it[2]).strip() in cash.REPAIR_CATEGORIES]
+        self.assertTrue(repair)
+        for n, it in enumerate(purch["items"]):
+            expected = cash.REPAIR if it in repair else None  # an empty string is stored as an empty cell
+            self.assertEqual(helper[f"{cash.P_GROUP}{first + n}"].value, expected)
+        for name in (cash.CASH_M, cash.CASH_Y, misc.F51, misc.F52, misc.F53, misc.F55, misc.F49, misc.ZP):
+            for row in wb[name].iter_rows():
+                for c in row:
+                    if isinstance(c.value, str) and c.value.startswith("="):
+                        self.assertIsNone(re.search(r"\[\d+\]", c.value), f"{name}!{c.coordinate}")
+                        self.assertNotIn("#REF!", c.value, f"{name}!{c.coordinate}")
+        f51, f55, f52 = forms["51"], forms["55"], forms["52"]
+        ws = wb[misc.F51]
+        self.assertEqual(ws[f"E{f51['total']}"].value, f"={q(misc.T13)}!E79")
+        self.assertEqual(ws[f"E{f51['rest']}"].value, f"=E{f51['mz']}-" + "-".join(f"E{k}" for k in f51["kinds"]))
+        self.assertIn(q(misc.FEED), ws[f"E{f51['feeds']}"].value)  # purchased feeds by the share of the feed sheet
+        self.assertIn(q(misc.MTZ24), ws[f"E{f51['own_feed']}"].value)
+        self.assertTrue(ws[f"D{f51['kinds'][0]}"].value == "х" and ws[f"F{f51['kinds'][0]}"].value.startswith("=IF(OR(N("))  # no sum of "х"
+        ws = wb[misc.F52]
+        self.assertEqual(ws[f"F{f52['va']}"].value, f"={q(misc.T13)}!Q63")  # I полугодие is the column Q
+        self.assertEqual(ws[f"G{f52['va']}"].value, f"={q(misc.T13)}!W63")  # 9 месяцев is the column W
+        ws = wb[misc.F55]
+        self.assertEqual(ws[f"F{f55['vat']}"].value, f"=F{f55['accrued']}-F{f55['credit']}")
+        self.assertIn(f"SUM({q(cash.PURCH)}!H{purch['rows']['all']}:S{purch['rows']['all']})-SUM(", ws[f"F{f55['materials']}"].value)
+        self.assertIn("SUMIFS", wb[misc.F49][f"F{forms['49']['engineering']}"].value)
+        self.assertEqual(wb[misc.F47][f"C{forms['47']['total'] - 2}"].value, 1)  # the trailer: one unit
+        self.assertEqual(wb[misc.F47][f"D{forms['47']['total'] - 2}"].value, 500)
+        net_formula = wb[misc.DBST][f"G{forms['dbst']['net']}"].value  # net profit = profit + 3 incomes − 4 expenses of the bridge
+        self.assertTrue(net_formula.startswith(f"=G{forms['dbst']['profit']}+"), net_formula)
+        self.assertEqual(net_formula.count("/3"), 7)
+        self.assertIn(q(sources.ASM), net_formula)
+        # the sheets kept from the source do not follow the sheets rebuilt for 2027: their references are frozen
+        self.assertEqual(self.registry["frozen_no_value"], [])
+        z26 = wb[cash.CASH_26]
+        self.assertEqual(z26["C37"].value, 10482)
+        self.assertAlmostEqual(z26["M48"].value, 55.3, places=6)
+        self.assertEqual(z26["C50"].value, 219.8)
+        self.assertEqual({x.split("!")[0] for x in self.registry["frozen"]}, {"баланс д и р помес 2026", "121", "Лист4", "ВП", "Лист9"})
 
     def test_control_figures_after_recalculation(self):
         recalc = TMP / "build_recalc.xlsx"

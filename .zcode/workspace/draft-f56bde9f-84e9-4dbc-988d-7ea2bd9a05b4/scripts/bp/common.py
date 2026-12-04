@@ -51,6 +51,26 @@ def rng_sum(sheet: str, col: str, r1: int, r2: int) -> str:
     return f"SUM({q(sheet)}!{col}{r1}:{col}{r2})"
 
 
+def freeze_refs(wb, cached, sheets, rebuilt) -> tuple[list, list]:
+    """In the sheets `sheets` (kept from the source, not rebuilt) replace the formulas referencing a rebuilt sheet by the values
+    cached in the source workbook `cached` (loaded with data_only): their figures stay as they were calculated in the source.
+    Returns (the frozen cells, the cells of which the source has no cached value — their formulas are left)."""
+    frozen, left = [], []
+    for title in sheets:
+        ws = wb[title]
+        for row in ws.iter_rows():
+            for c in row:
+                v = c.value
+                if isinstance(v, str) and v.startswith("=") and any(q(n) + "!" in v or n + "!" in v for n in rebuilt):
+                    val = cached[title][c.coordinate].value
+                    if val is None:
+                        left.append(f"{title}!{c.coordinate}")
+                        continue
+                    c.value = val
+                    frozen.append(f"{title}!{c.coordinate}")
+    return frozen, left
+
+
 class Grid:
     """Thin wrapper over a worksheet for writing formula/value blocks while keeping styles."""
 

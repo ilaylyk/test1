@@ -11,7 +11,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from openpyxl import load_workbook
 
-from bp import core, crops, labor, livestock, sources, summary
+from bp import cash, core, crops, labor, livestock, misc, sources, summary
+from bp.common import freeze_refs
+
+# sheets built by this script (their layout and meaning are those of the plan of 2027)
+REBUILT = (core.REV75, core.COST74, core.FIN76, core.PLAN77, labor.P54, labor.T37, labor.PZP, summary.S68, summary.T13, summary.VP,
+           crops.T11, crops.T23, crops.T13C, crops.NZP, crops.VSP, crops.BAL, crops.FEED, crops.RECIPE, crops.MTZ12, crops.MTZ24,
+           livestock.C25, livestock.W26, cash.CASH_M, cash.CASH_Y, cash.PURCH,
+           misc.F51, misc.F52, misc.F53, misc.F55, misc.F47, misc.F48, misc.F49, misc.ZP, misc.DBST)
+# sheets kept from the source that referred to the sheets rebuilt here: their references are frozen at the values of the source
+FREEZE = (cash.CASH_26, "121", "Лист4", "ВП", "Лист9")
 
 
 def main() -> None:
@@ -44,6 +53,23 @@ def main() -> None:
     livestock.build_26(wb)
     livestock.build_25(wb, a)
     livestock.build_mtz24(wb)
+    purch = cash.build_purchases(wb)
+    cash_rows = cash.build_cash_monthly(wb, a, purch)
+    cash_year_rows = cash.build_cash_year(wb, cash_rows)
+    cash.fix_cash_2026(wb)
+    rows = {
+        "51": misc.build_51(wb),
+        "52": misc.build_52(wb, fx_obj),
+        "53": misc.build_53(wb, a, cash_rows),
+        "55": misc.build_55(wb, a, purch),
+        "47": misc.build_47(wb, purch),
+        "48": misc.build_48(wb, purch),
+        "49": misc.build_49(wb, purch),
+        "zp": misc.build_zp(wb, a),
+        "dbst": misc.build_dbst(wb, a, cash_rows),
+    }
+    wb["ТРУД 37"].sheet_state = "visible"
+    frozen, no_value = freeze_refs(wb, load_workbook(src, data_only=True), FREEZE, REBUILT)
     wb.calculation.fullCalcOnLoad = True
     wb.save(out)
     registry = {
@@ -52,9 +78,18 @@ def main() -> None:
                   "bridge": fx_obj.bridge, "month": fx_obj.month},
         "zp": zp_rows,
         "external_left": external_left,
+        "purch": purch,
+        "cash_rows": cash_rows,
+        "cash_year_rows": cash_year_rows,
+        "forms": rows,
+        "frozen": frozen,
+        "frozen_no_value": no_value,
     }
     Path(out).with_suffix(".registry.json").write_text(json.dumps(registry, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"saved {out}: {len(wb.sheetnames)} sheets")
+    print(f"references to the rebuilt sheets frozen in the kept sheets: {len(frozen)} cells; without a cached value: {len(no_value)}")
+    for item in no_value[:20]:
+        print("  ", item)
     print(f"external references left in non-yellow sheets: {len(external_left)}")
     for item in external_left[:60]:
         print("  ", item)
