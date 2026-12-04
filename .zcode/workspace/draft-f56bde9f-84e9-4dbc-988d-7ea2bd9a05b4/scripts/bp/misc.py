@@ -603,7 +603,9 @@ def build_dbst(wb, a, cash_rows):
     cost = m.flow("cost", "Себестоимость реализованной продукции", unit, m.ref_row(PLAN77, 35, M77), p54d("D9"), bold=True, total=True)
     share = lambda key: (lambda i: f"=ROUND({MCOLS[i]}{cost}*{a.m(key, i)}/{a.m('cost_m', i)},1)")
     d79, d9 = t13(79, "D"), ref(P54, "D9")
-    m.flow("mz_s", "в т.ч. материальные и прочие затраты (по структуре затрат ТАБЛИЦА 13)", unit, share("mat_all_m"),
+    n = m.r  # the material element is the remainder of the month: the rounded shares of the three elements below always sum up
+    m.flow("mz_s", "в т.ч. материальные и прочие затраты (по структуре затрат ТАБЛИЦА 13)", unit,
+           lambda i: f"={MCOLS[i]}{cost}-SUM({MCOLS[i]}{n + 1}:{MCOLS[i]}{n + 3})",
            f"=ROUND({d9}*({t13(84, 'D')}+{t13(83, 'D')})/{d79},1)", indent=2)
     m.flow("labor_s", "расходы на оплату труда", unit, share("labor_m"), f"=ROUND({d9}*{t13(81, 'D')}/{d79},1)", indent=2)
     m.flow("soc_s", "отчисления на социальные нужды", unit, share("contrib_m2"), f"=ROUND({d9}*{t13(82, 'D')}/{d79},1)", indent=2)

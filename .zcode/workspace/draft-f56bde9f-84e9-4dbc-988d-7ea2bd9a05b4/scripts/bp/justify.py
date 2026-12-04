@@ -16,10 +16,11 @@ from openpyxl.utils import get_column_letter
 from .cash import CASH_26, CASH_M, CASH_Y
 from .common import BORDER, HEAD_FILL, q, ref, sign_block
 from .core import COST74, PLAN77, REV75
-from .crops import R4
+from .crops import BAL, FEED, R4
 from .labor import P54, T37
-from .livestock import C25
+from .livestock import C25, T28
 from .misc import DBST, F49, F51, F52, F53, F55, ZP
+from .mz import CALCMZ, KEYS as MZ_KEYS, MZ, OTHERS as MZ_OTHERS, ZATR
 from .summary import S20, S68, T13, VP
 
 JUST = "ОБОСНОВАНИЕ ТЕМПОВ"
@@ -298,8 +299,9 @@ def _by_key(rows, keys):
     return {"rows": sorted(m), "map": m}
 
 
-def growth_sources(cash_rows, cash_year_rows, forms):
-    """Growth columns of the visible forms: form, column, rows, rows where the cell is a difference (p.p.), map row -> key."""
+def growth_sources(cash_rows, cash_year_rows, forms, mz=None):
+    """Growth columns of the visible forms: form, column, rows, rows where the cell is a difference (p.p.), map row -> key.
+    `mz` — the material costs by article (the two annual tables); without it they are not built."""
     k68 = {6: "herd", 7: "cows", 8: "milk_total", 9: "milk_yield", 10: "fat", 11: "calves", 12: "gain_total", 13: "adg", 14: "milk_sold",
            15: "meat_sold", 17: "area_grain", 18: "area_rapeseed", 19: "area_soya", 20: "area_flax", 21: "area_corn", 22: "area_annual",
            23: "area_grasses", 24: "area_corn_silage", 25: "yield_all", 26: "yield_grain", 27: "yield_annual", 28: "yield_grasses",
@@ -340,13 +342,14 @@ def growth_sources(cash_rows, cash_year_rows, forms):
             "other_inc": "other_inc", "income": "income", "payroll": "payroll", "purch": "purch", "p_zoo": "p_zoo", "p_vet": "p_vet",
             "p_agro": "p_agro", "p_eng": "p_eng", "p_canteen": "p_canteen", "fuel": "fuel", "energy": "energy", "services": "services",
             "smeta": "smeta", "interest": "interest", "expense": "expense", "invest": "invest_fs", "mingaz": "mingaz", "depr": "depr"}
-    return [
+    out = [
         {"form": S68, "short": "6.8", "col": "J", "rows": list(k68), "diff": [49], "map": k68},
         {"form": T13, "short": "Т13", "col": "F", "rows": list(range(9, 41)) + list(range(45, 85)) + [90, 91, 95, 106],
          "diff": [51, 77, 78], "map": k13},
         {"form": PLAN77, "short": "7.7", "col": "D", "rows": list(k77), "diff": [], "map": k77},
         {"form": P54, "short": "ПРИБЫЛЬ 54", "col": "I", "rows": list(k54), "diff": [30, 31], "map": k54},
         {"form": T37, "short": "ТРУД 37", "col": "I", "rows": list(k37), "diff": [15], "map": k37},
+        {"form": T28, "short": "табл. 28", "col": "G", "rows": [6, 7], "diff": [], "map": {6: "feed_milk", 7: "feed_gain"}},
         {"form": CASH_M, "short": "денеж. бюджет", "col": "E", "diff": [], **_by_key(cash_rows, cash)},
         {"form": CASH_Y, "short": "Баланс", "col": "E", "diff": [], **_by_key(cash_year_rows, cash)},
         {"form": DBST, "short": "ДБ-ст", "col": "E", "diff": [dbst["ros"], dbst["ros_sales"]], **_by_key(dbst, k_dbst)},
@@ -381,6 +384,15 @@ def growth_sources(cash_rows, cash_year_rows, forms):
         {"form": M19, "short": "МОЛОКО 19", "col": "M", "diff": [], "rows": list(range(8, 27)),
          "map": {r: "milk_total" for r in range(8, 27)}},
     ]
+    if mz:
+        zt = mz["zt_elements"]
+        out += [{"form": MZ, "short": "МАТЗАТРАТЫ", "col": mz["col"], "diff": [], "rows": mz["mz_rows"],
+                 "map": dict(zip(mz["mz_rows"], MZ_KEYS))},
+                {"form": ZATR, "short": "ЗАТРАТЫ", "col": mz["col"], "diff": [],
+                 "rows": mz["zt_articles"] + [zt["labor"], zt["contrib"], zt["mz_depr"], *(zt[k] for k in MZ_OTHERS)],
+                 "map": {**dict(zip(mz["zt_articles"], MZ_KEYS)), zt["labor"]: "labor", zt["contrib"]: "contrib",
+                         zt["mz_depr"]: "mz_depr", **{zt[k]: k for k in MZ_OTHERS}}}]
+    return out
 
 
 # facts of 2025 (business plan of 2026, «РАСТЕНИЕВОДСТВО 4», «факт 2025 год») and the perspective plan 2026–2030 (форма сх,
@@ -396,7 +408,7 @@ PURCH = ("По плану закупок (К_ЗАКУПКИ 2027, лист «П�
 BACK = "План 2026 года — обратный расчёт от оценки и процента выполнения по разделу 6 ТЗ."
 
 
-def build(wb, a, cash_rows, cash_year_rows, forms):
+def build(wb, a, cash_rows, cash_year_rows, forms, mz=None):
     """The sheet and its registry: blocks, rows and the growth sources (for verify.py and doc_factors.py)."""
     s = Sheet(wb)
     s.name("agro_ha", "ЗЕМЛЕПОЛЬЗОВАНИЕ", "B6")
@@ -578,7 +590,12 @@ def build(wb, a, cash_rows, cash_year_rows, forms):
     s.row("grow", "Продукция выращивания КРС", "т", *k13(17), text="Привес {gain_total%} + приплод (вес телят при рождении) − падёж.")
     s.row("meat_weight", "Средний живой вес 1 реализованной головы", "кг", *two(S20, 9, "C", "D"),
           text="Откорм по проектным рационам: сдвиг реализуемого поголовья к высшим весовым категориям.")
-    s.row("hay", "Заготовлено сена", "т", *k68(31), text="Укос многолетних трав по расчёту потребности в кормах (РАСЧЕТ ПОТРЕБНОСТИ В КОРМАХ).")
+    s.name("hay_need", FEED, "D38")  # the hay is short to the requirement: the draft purchases the difference
+    s.name("hay_stock", BAL, "C24")
+    s.name("hay_buy", BAL, "E24")
+    s.row("hay", "Заготовлено сена", "т", *k68(31),
+          text="Заготовка по листу КОРМА (утверждён). Потребность по РАСЧЕТ ПОТРЕБНОСТИ В КОРМАХ — {hay_need:0} т: запас на начало "
+               "года {hay_stock:0} т, заготовка {hay:0} т, недостающие {hay_buy:0} т покупаются (БАЛАНС ПРОДУКЦИИ РАСТЕН. 17).")
     s.row("haylage", "Заготовлено сенажа", "т", *k68(32),
           text="Сенажные траншеи ТФ «Поня», ввод 01.2027: снижение потерь при заготовке и хранении. Лист «доп инвест» указывает 16,9 тыс. т "
                "— расхождение с производственной программой.")
@@ -589,6 +606,24 @@ def build(wb, a, cash_rows, cash_year_rows, forms):
     s.row("feed_units", "Заготовлено всего кормовых единиц (травы)", "т к. е.", *k68(35),
           text="Структура рациона под продуктивность: удой {milk_yield%}, привес {adg%}.")
     s.row("feed_units_head", "На 1 условную голову", "ц к. е.", *k68(36), text="Отношение строки выше к условному поголовью.")
+    s.name("ration_conc", FEED, "B5")  # shares of the feeds in the rations, in feed units
+    s.name("ration_silage", FEED, "B10")
+    s.name("ration_haylage", FEED, "B7")
+    s.name("ration_gain_conc", FEED, "B21")
+    s.name("ration_gain_haylage", FEED, "B23")
+    s.name("ration_gain_silage", FEED, "B25")
+    s.row("feed_milk_total", "Расход кормов на производство молока", "т к. е.", *cells(T28, "C6", "F6"), sub=True,
+          text="Надой {milk_total%} при расходе на 1 т {feed_milk%}: {feed_milk_total@0:0.0} → {feed_milk_total:0.0} т к. е.")
+    s.row("feed_milk", "Расход кормов на 1 т молока", "т к. е.", *cells(T28, "D6", "E6"), fmt="0.00",
+          text="{feed_milk@0:0.00} → {feed_milk:0.00} т к. е. на 1 т ({feed_milk%}): структура рациона по РАСЧЕТ ПОТРЕБНОСТИ В КОРМАХ — "
+               "комбикорм {ration_conc:0.0} %, силос {ration_silage:0.0} %, сенаж {ration_haylage:0.0} % кормовых единиц.")
+    s.row("feed_gain_total", "Расход кормов на производство привеса", "т к. е.", *cells(T28, "C7", "F7"), sub=True,
+          text="Привес {gain_total%} при расходе на 1 т {feed_gain%}: {feed_gain_total@0:0.0} → {feed_gain_total:0.0} т к. е.")
+    s.row("feed_gain", "Расход кормов на 1 т привеса", "т к. е.", *cells(T28, "D7", "E7"), fmt="0.00",
+          text="{feed_gain@0:0.00} → {feed_gain:0.00} т к. е. на 1 т ({feed_gain%}): рационы откорма по РАСЧЕТ ПОТРЕБНОСТИ В КОРМАХ — "
+               "сенаж {ration_gain_haylage:0.0} %, комбикорм {ration_gain_conc:0.0} %, силос {ration_gain_silage:0.0} % кормовых единиц; "
+               "через стоимость кормов даёт затраты на 1 т привеса ниже (раздел Ж, себестоимость 1 т мяса). Оценка 2026 года — удельный "
+               "расход проекта бизнес-плана; снижение расхода — к подтверждению зоотехнической службой.")
     s.text("Примечание к разделу 6 ТЗ: «рост надоя +4,1 %» соответствует росту продажи молока ({milk_sold%}); валовый надой растёт на "
            "{milk_total%} ({milk_total@0} → {milk_total} т), удой — на {milk_yield%} ({milk_yield@0} → {milk_yield} кг).", "note")
 
@@ -783,11 +818,45 @@ def build(wb, a, cash_rows, cash_year_rows, forms):
     s.row("mat_feeds", "в т. ч. корма покупные", "тыс. руб.", *k51("feeds"), text="По доле покупных кормов листа «корма».")
     s.row("own_feed", "Справочно: корма собственной выработки (их материальные затраты)", "тыс. руб.", *k51("own_feed"),
           text="МТЗ 24; в итоге не повторяются.")
+    if mz:  # the material costs by article in the context of months (the example of the branch): the annual amounts
+        art = mz["articles"]
+        s.name("mz_k", CALCMZ, f"AB{mz['rest']}")  # the coefficient that brings the articles to the total of ТАБЛИЦА 13
+        base = ("Январь–октябрь 2026 г. — по данным учёта, ноябрь–декабрь — в долях I квартала; план 2027 г. — оценка × индекс "
+                "статьи × коэффициент приведения к итогу ТАБЛИЦА 13 ({mz_k:0.000}); по месяцам — структура 2026 г.")
+        for key, label, driver in (
+                ("mz_feeds", "в т. ч. корма", "Индекс — валовая продукция животноводства {vp_liv%}; статья ведётся от учёта: "
+                                                "себестоимость кормов технологическими картами не воспроизводится."),
+                ("mz_fuel", "в т. ч. ГСМ", "План — валовая продукция растениеводства {vp_crops%}."),
+                ("mz_gas", "в т. ч. газ", "На уровне 2026 г."),
+                ("mz_protection", "в т. ч. средства защиты растений", "План — валовая продукция растениеводства {vp_crops%}."),
+                ("mz_fertilizers", "в т. ч. удобрения", "План — валовая продукция растениеводства {vp_crops%}."),
+                ("mz_electricity", "в т. ч. электроэнергия", "План — расходы на электроэнергию и газ денежного бюджета ({energy%}): "
+                                                        "расход 2027 года — оценка филиала."),
+                ("mz_materials", "в т. ч. материалы", "На уровне 2026 г."),
+                ("mz_ai", "в т. ч. искусственное осеменение", "На уровне 2026 г. (поголовье коров без изменения)."),
+                ("mz_services", "в т. ч. работы сторонних организаций", "План — работы и услуги сторонних организаций денежного бюджета ({services%})."),
+                ("mz_spares", "в т. ч. запасные части", "План — затраты на ремонт и техническое обслуживание, форма 49 ({repair%})."),
+                ("mz_workwear", "в т. ч. износ спецодежды", "Численность работников {hc%}."),
+                ("mz_milk_hazard", "в т. ч. молоко за вредность", "Численность работников {hc%}."),
+                ("mz_bedding", "в т. ч. подстилка", "Поголовье скота {herd%}."),
+                ("mz_seeds", "в т. ч. семена", "План — валовая продукция растениеводства {vp_crops%}.")):
+            s.row(key, label, "тыс. руб.", *cells(CALCMZ, f"Y{art[key]}", f"AC{art[key]}"), sub=True, fmt=INT, text=base + " " + driver)
     s.row("labor", "Затраты на оплату труда", "тыс. руб.", *k13(81), text="{labor%} = численность {hc%} × средняя заработная плата {wage%}.")
     s.row("contrib", "Отчисления на социальные нужды", "тыс. руб.", *k13(82), text="Отчисления в ФСЗН (34 %) — пропорционально оплате труда.")
     s.row("depr", "Амортизация", "тыс. руб.", *k13(80),
           text="План {depr} тыс. руб. — в интервале ТЗ п. 4.4 (3 791–4 995); прирост {deprΔ} — амортизация объектов, вводимых в 2027 году.")
     s.row("other_el", "Прочие затраты", "тыс. руб.", *k13(83), text="{other_el@0} → {other_el} тыс. руб.")
+    if mz:
+        el = mz["elements"]
+        s.row("mz_depr", "в т. ч. амортизация по данным учёта", "тыс. руб.", *cells(CALCMZ, f"Y{el['mz_depr']}", f"AC{el['mz_depr']}"), sub=True, fmt=INT,
+              text="Фактическая амортизация января–октября 2026 г. ({mz_depr@0} тыс. руб.) выше оценки ТАБЛИЦА 13 ({depr@0} тыс. руб. "
+                   "— план 2026 г.); ноябрь–декабрь — на уровне октября. План 2027 г. ({depr} тыс. руб.) — в интервале ТЗ, но ниже "
+                   "фактического уровня: к уточнению заказчиком.")
+        for key, label in (("mz_insurance", "в т. ч. страховые взносы"),
+                           ("mz_other_services", "в т. ч. услуги других субъектов хозяйствования"),
+                           ("mz_travel", "в т. ч. суточные и подъемные"), ("mz_other", "в т. ч. другие затраты")):
+            s.row(key, label, "тыс. руб.", *cells(CALCMZ, f"Y{el[key]}", f"AC{el[key]}"), sub=True, fmt=INT,
+                  text="Доля в прочих затратах (счёт 26) — по структуре января–октября 2026 г.")
     s.row("var", "Условно-переменные издержки", "тыс. руб.", *k51("var"), text="Материальные и прочие затраты: {var%}.")
     s.row("fixed", "Условно-постоянные издержки", "тыс. руб.", *k51("fixed"),
           text="Оплата труда, отчисления, амортизация: {fixed%} — рост фонда оплаты труда под инвестпроекты.")
@@ -976,7 +1045,7 @@ def build(wb, a, cash_rows, cash_year_rows, forms):
     s.layout()
 
     # ---- М. реестр темпов: every growth cell of the visible forms -> the justified row
-    sources = growth_sources(cash_rows, cash_year_rows, forms)
+    sources = growth_sources(cash_rows, cash_year_rows, forms, mz)
     keys, where = [], {}
     for src in sources:
         for row, key in sorted(src["map"].items()):

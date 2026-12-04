@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Full pipeline of the 2027 business plan: model -> verification -> two deliverable workbooks -> Word document.
+# usage: bash scripts/pipeline.sh     (from the root of the workspace)
+set -euo pipefail
+PY=/c/Users/ilayl/.zcode/preinstalled-tools/production/bin/zcode-python
+LAUNCHER=/c/Users/ilayl/.zcode/cli/plugins/cache/zcode-plugins-official/spreadsheets/0.2.10/scripts/zcode_libreoffice.py
+"$PY" -I scripts/bp_build.py inputs/bp2027.xlsx inputs/calc.xlsx work/build.xlsx inputs/dop/mz_analiz.xlsx > work/build_log.txt 2>&1
+"$PY" -I scripts/recalc.py work/build.xlsx work/build_recalc.xlsx > work/recalc_log.txt 2>&1
+"$PY" -I scripts/bp/verify.py work/build_recalc.xlsx work/build.registry.json work/verify_final.txt > work/verify_stdout.txt 2>&1
+"$PY" -I scripts/split_workbook.py work/build.xlsx work/build_recalc.xlsx inputs/bp2027.xlsx work/main_raw.xlsx work/calc_raw.xlsx > work/split_log.txt 2>&1
+"$PY" -I scripts/inject_cache.py work/calc_raw.xlsx work/build_recalc.xlsx work/calc_final.xlsx > work/inject_log.txt 2>&1
+"$PY" -I scripts/recalc.py work/main_raw.xlsx work/main_recalc.xlsx > work/recalc_main_log.txt 2>&1
+"$PY" -I scripts/inject_cache.py work/main_raw.xlsx work/main_recalc.xlsx work/main_final.xlsx >> work/inject_log.txt 2>&1
+"$PY" -I scripts/check_split.py work/main_final.xlsx work/build.xlsx work/build_recalc.xlsx inputs/bp2027.xlsx work/check_split.txt > work/check_split_stdout.txt 2>&1
+"$PY" -I scripts/doc_content.py work/build_recalc.xlsx work/build.registry.json work/doc_content.json > work/doc_log.txt 2>&1
+node scripts/docx/render.js work/doc_content.json "out/Обоснование_темпов_роста_2027_Бубны.docx" > work/render_log.txt 2>&1
+cp work/main_final.xlsx "out/БП_2027_Бубны.xlsx"
+cp work/calc_final.xlsx "out/БП_2027_Бубны_расчёт.xlsx"
+echo "pipeline OK: verify $(grep -c '^OK' work/verify_final.txt) OK / $(grep -c '^FAIL' work/verify_final.txt) FAIL; $(tail -1 work/check_split.txt)"

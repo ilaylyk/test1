@@ -17,9 +17,11 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from bp import sources  # noqa: E402
 from bp import summary  # noqa: E402
 from bp.common import q, ref  # noqa: E402
+import split_workbook  # noqa: E402
 
 SRC = ROOT / "inputs" / "bp2027.xlsx"
 CALC = ROOT / "inputs" / "calc.xlsx"
+EXAMPLE = ROOT / "inputs" / "dop" / "mz_analiz.xlsx"  # the example of the customer: the material costs by article
 TMP = ROOT / "work" / "test"
 PY = sys.executable
 YELLOW = "FFFFFFCC"
@@ -102,20 +104,28 @@ class PureHelpers(unittest.TestCase):
     def test_growth_registry_maps_every_listed_row(self):
         """Each row of a growth column of the forms maps to an existing justified row (the build raises on an unknown key)."""
         from bp import justify
-        sources = justify.growth_sources({}, {}, {"51": {"total": 6, "mz": 7, "rest": 8, "kinds": [14], "feeds": 9, "own_feed": 15, "var": 30,
+        forms = {"51": {"total": 6, "mz": 7, "rest": 8, "kinds": [14], "feeds": 9, "own_feed": 15, "var": 30,
                                                     "fixed": 31},
                                                 "52": {"va": 9, "hc": 10, "va_emp": 11}, "53": {"dep": 10, "inv": 17},
                                                 "55": {"vat": 6, "accrued": 7, "credit": 8, "materials": 9, "capex": 11, "profit": 17,
                                                        "soc": 26, "total": 31},
                                                 "49": {"total": 6, "livestock": 15, "engineering": 16},
-                                                "dbst": {"rev": 7, "vp": 24, "ros": 18, "ros_sales": 19}, "zp": {"hc": 7, "share": 21}})
-        self.assertEqual(len(sources), 19)
+                                                "dbst": {"rev": 7, "vp": 24, "ros": 18, "ros_sales": 19}, "zp": {"hc": 7, "share": 21}}
+        mz = {"col": "AL", "mz_rows": list(range(7, 21)), "zt_articles": list(range(8, 22)), "rest": 22,
+              "zt_elements": {"labor": 24, "contrib": 26, "mz_depr": 28, "mz_insurance": 30, "mz_other_services": 31,
+                              "mz_travel": 32, "mz_other": 33}}
+        sources = justify.growth_sources({}, {}, forms, mz)
+        self.assertEqual(len(sources), 22)
         for src in sources:
             self.assertTrue(set(src["map"]) <= set(src["rows"]), src["short"])
             self.assertTrue(set(src["diff"]) <= set(src["rows"]), src["short"])
         by_short = {src["short"]: src for src in sources}
         self.assertEqual(by_short["ВП2026"]["map"][16], "vpw_triticale")  # the growth cells of the gross output by product
         self.assertEqual(by_short["СВОД 20"]["map"][13], "density_herd")  # head per 100 ha, not the herd
+        self.assertEqual(by_short["табл. 28"]["map"][6], "feed_milk")  # the feed units per a tonne of milk
+        self.assertEqual(by_short["МАТЗАТРАТЫ"]["map"][7], "mz_feeds")  # the material costs by article, January–December
+        self.assertEqual(by_short["ЗАТРАТЫ"]["map"][28], "mz_depr")
+        self.assertEqual(len(justify.growth_sources({}, {}, forms, None)), 20)  # without the example of the customer
         self.assertEqual(by_short["денеж. бюджет"]["map"], {})  # no cash rows: the monthly source is taken from the build registry
         self.assertIn((summary.S68, 49), [(summary.S68, r) for r in by_short["6.8"]["diff"]])  # profitability: p.p., not %
 
@@ -126,8 +136,8 @@ class EndToEnd(unittest.TestCase):
     def setUpClass(cls):
         TMP.mkdir(parents=True, exist_ok=True)
         cls.build = TMP / "build.xlsx"
-        subprocess.run([PY, "-I", str(ROOT / "scripts" / "bp_build.py"), str(SRC), str(CALC), str(cls.build)], check=True,
-                       capture_output=True)
+        subprocess.run([PY, "-I", str(ROOT / "scripts" / "bp_build.py"), str(SRC), str(CALC), str(cls.build)]
+                       + ([str(EXAMPLE)] if EXAMPLE.exists() else []), check=True, capture_output=True)
         cls.registry = json.loads(cls.build.with_suffix(".registry.json").read_text(encoding="utf-8"))
 
     def test_registry_references_every_key_used_by_the_forms(self):
@@ -209,6 +219,81 @@ class EndToEnd(unittest.TestCase):
         mtz = wb[livestock.MTZ24]
         self.assertEqual(mtz["J24"].value, "=J21+J23")
         self.assertIn(livestock.C25, mtz["J8"].value)
+
+    def test_feed_forms_follow_the_requirement_and_the_product_balance(self):
+        """ТАБЛИЦА 28 / 29 (not yellow): the unit rates and the requirement come from the feed requirement sheet, the stocks and
+        the purchases of hay — from the product balance; the coverage is calculated (in the draft it was 100 % by construction)."""
+        from bp import livestock
+        wb = load_workbook(self.build)
+        t28, t29 = wb[livestock.T28], wb[livestock.T29]
+        self.assertEqual((t28.sheet_state, t29.sheet_state), ("visible", "visible"))
+        self.assertIn(ref(livestock.FEED, "C17"), t28["E6"].value)
+        self.assertIn(ref(livestock.FEED, "C32"), t28["F7"].value)
+        self.assertIn(ref(sources.FACT, "$C$"), t28["C6"].value)  # the totals of 2026: the unit rate × the output of the estimate
+        self.assertEqual(t28["G6"].value, '=IF(OR(N(D6)<=0,N(E6)<=0),"х",ROUND(E6/D6*100,1))')
+        self.assertEqual(t29["C6"].value, "=SUM(C7:C8)")
+        self.assertIn(ref(livestock.BAL, "E24"), t29["F14"].value)  # hay: the harvest and the purchase up to the requirement
+        self.assertIn("MIN(100", t29["J14"].value)
+        self.assertIn("MIN(C14", t29["G14"].value)
+        self.assertIn(ref(livestock.BAL, "C25"), t29["E15"].value)
+
+    def test_material_costs_by_article_in_the_context_of_months(self):
+        """The example of the customer: 14 articles, the periods from the start of the year. January–October of 2026 — its actual
+        amounts, the totals of the years — ТАБЛИЦА 13; the monthly material costs of the assumptions follow the articles."""
+        from bp import mz, summary
+        if not EXAMPLE.exists():
+            self.skipTest("the example of the customer is not available")
+        example = mz.read_example(EXAMPLE)
+        self.assertEqual(example[mz.MZ]["Корма"][::9], [775.0, 14405.0])  # January and January–October
+        self.assertEqual(example[mz.ZATR]["Оплата труда"][-1], 4740.0)  # the second sheet has other columns
+        self.assertEqual(example[mz.ZATR]["Амортизация"][-1], 4540.0)
+        wb = load_workbook(self.build)
+        info = self.registry["mz"]
+        self.assertEqual(sorted(info["sheets"]), sorted([mz.MZ, mz.ZATR]))
+        calc = wb[info["calc"]]
+        self.assertEqual(calc.sheet_state, "visible")
+        self.assertEqual(calc["C6"].value, 775)  # typed as in the example
+        self.assertEqual(calc["M7"].value, "=C7")  # the months are the differences of the cumulative periods
+        self.assertEqual(calc["N7"].value, "=D7-C7")
+        self.assertIn(summary.T13, calc["Y21"].value)  # the estimate of 2026 — ТАБЛИЦА 13
+        self.assertIn(summary.ASM, calc["AC21"].value)  # the plan of 2027 — the assumptions (ТАБЛИЦА 13 follows this sheet)
+        self.assertIn("AB$22", calc["AB10"].value)  # one coefficient brings every article to the total
+        table = wb[mz.MZ]
+        self.assertEqual(table["C7"].value, f"={q(info['calc'])}!M6")
+        self.assertEqual(table["AL7"].value, '=IF(N(AJ7)=0,"х",ROUND(AK7/AJ7*100,1))')  # the growth of January–December
+        self.assertIn(q(summary.ASM), wb[summary.T13]["G84"].value)  # ТАБЛИЦА 13 takes the months from the assumptions
+        asm = wb[summary.ASM]
+        self.assertEqual(asm[f"C{self.registry['asm']['mat_m']}"].value, f"={q(info['calc'])}!AD20")
+
+    @unittest.skipUnless(EXAMPLE.exists(), "the example of the customer is not available")
+    def test_split_keeps_the_sheets_of_the_source_and_hides_the_appended_rows(self):
+        """The main workbook: the sheets of the source (names, order, visibility), no references to the calculation sheets, the
+        service rows appended by the builder hidden, the titles and the signatures kept. The calculation workbook: the whole model."""
+        from bp import mz
+        main_path, calc_path = TMP / "main_split.xlsx", TMP / "calc_split.xlsx"
+        res = subprocess.run([PY, "-I", str(ROOT / "scripts" / "split_workbook.py"), str(self.build), str(self.build), str(SRC),
+                              str(main_path), str(calc_path)], capture_output=True)
+        self.assertEqual(res.returncode, 0, res.stderr.decode("utf-8", "replace")[-1500:])
+        src = load_workbook(SRC)
+        main = load_workbook(main_path)
+        self.assertEqual(main.sheetnames, src.sheetnames)
+        self.assertTrue(all(main[n].sheet_state == src[n].sheet_state for n in src.sheetnames))
+        calc_sheets = [n for n in load_workbook(self.build).sheetnames if n not in src.sheetnames]
+        self.assertEqual(sorted(calc_sheets), sorted(["К_ФАКТ 2026", "К_ДОПУЩЕНИЯ 2027", "К_ЗАКУПКИ 2027", "ОБОСНОВАНИЕ ТЕМПОВ", mz.CALCMZ,
+                                                      mz.MZ, mz.ZATR, "ВЫРУЧКА 2027", "СЕБЕСТОИМОСТЬ 2027", "ПРИБЫЛЬ ОТ РЕАЛИЗАЦИИ 2027"]))
+        pattern = split_workbook.references(calc_sheets)
+        left = [f"{w.title}!{c.coordinate}" for w in main.worksheets for row in w.iter_rows() for c in row
+                if isinstance(c.value, str) and c.value.startswith("=") and pattern.search(c.value)]
+        self.assertEqual(left, [])
+        self.assertIsInstance(main["ТАБЛИЦА 28"]["C6"].value, (int, float))  # the value instead of the formula to К_ФАКТ 2026
+        self.assertTrue(main["ОСНОВНЫЕ ПОКАЗАТЕЛИ 6.8"]["D61"].value.startswith("='ТАБЛИЦА 13'"))  # a reference inside the file stays
+        hidden = {w.title: [r for r, d in w.row_dimensions.items() if d.hidden] for w in main.worksheets}
+        self.assertTrue(set(range(30, 35)) <= set(hidden["ЖИВОЙ ВЕС 26"]))  # the control rows and the rates of the draft
+        self.assertNotIn(61, hidden["ОСНОВНЫЕ ПОКАЗАТЕЛИ 6.8"])  # the indicator row of the technical spec stays
+        self.assertFalse(any(main["ПРИБЫЛЬ 54"].row_dimensions[r].hidden for r in (38, 39, 40)))  # the signatures stay
+        calc = load_workbook(calc_path)
+        self.assertEqual(len(calc.sheetnames), len(src.sheetnames) + len(calc_sheets))
+        self.assertTrue(all(calc[n].sheet_state == "visible" for n in calc_sheets))
 
     def test_cash_budget_and_cost_forms_bind_to_the_core_forms(self):
         """The cash budget reads 7.5, ПРИБЫЛЬ 54 and the purchases plan; cumulative rows sum the month columns only;
@@ -351,6 +436,16 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue(texts[0].startswith("Прирост +945,1 тыс. руб. (+5,8 %): молоко +896,5"), texts[0])
         self.assertTrue(all(len(t["cols"]) == 6 for t in tables if len(t["cols"]) != 7))  # the section explained by a paragraph
         self.assertEqual(len(doc["notes"]["items"]), 4)
+        # the main workbook after the split: the sheets of the source, the values equal to the recalculated model
+        main_raw, main_recalc = TMP / "main_raw.xlsx", TMP / "main_recalc.xlsx"
+        res = subprocess.run([PY, "-I", str(ROOT / "scripts" / "split_workbook.py"), str(self.build), str(recalc), str(SRC),
+                              str(main_raw), str(TMP / "calc_raw.xlsx")], capture_output=True)
+        self.assertEqual(res.returncode, 0, res.stderr.decode("utf-8", "replace")[-1500:])
+        subprocess.run([PY, "-I", str(ROOT / "scripts" / "recalc.py"), str(main_raw), str(main_recalc)], check=True, capture_output=True)
+        report = TMP / "check_split.txt"
+        res = subprocess.run([PY, "-I", str(ROOT / "scripts" / "check_split.py"), str(main_recalc), str(self.build), str(recalc), str(SRC),
+                              str(report)], capture_output=True)
+        self.assertEqual(res.returncode, 0, report.read_text(encoding="utf-8")[-2500:] + res.stderr.decode("utf-8", "replace")[-1500:])
 
     def test_word_document_renders(self):
         """render.js (docx-js) builds the document from the content JSON; the skill's postcheck accepts it."""

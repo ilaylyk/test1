@@ -1,6 +1,8 @@
 """Build the 2027 business plan workbook (financial block) from the source BP file.
 
-usage: python -I scripts/bp_build.py inputs/bp2027.xlsx inputs/calc.xlsx work/build.xlsx
+usage: python -I scripts/bp_build.py inputs/bp2027.xlsx inputs/calc.xlsx work/build.xlsx [inputs/dop/mz_analiz.xlsx]
+The optional fourth file is the example of the branch «Анализ материальных затрат …» — the material costs by article in the
+context of months are built on it.
 """
 import json
 import sys
@@ -11,20 +13,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from openpyxl import load_workbook
 
-from bp import cash, core, crops, justify, labor, livestock, misc, sources, summary
+from bp import cash, core, crops, justify, labor, livestock, misc, mz, sources, summary
 from bp.common import drop_unused_links, external_cells, freeze_external, freeze_refs
 
 # sheets built by this script (their layout and meaning are those of the plan of 2027)
 REBUILT = (core.REV75, core.COST74, core.FIN76, core.PLAN77, labor.P54, labor.T37, labor.PZP, summary.S68, summary.T13, summary.VP,
            crops.T11, crops.T23, crops.T13C, crops.NZP, crops.VSP, crops.BAL, crops.FEED, crops.RECIPE, crops.MTZ12, crops.MTZ24,
-           livestock.C25, livestock.W26, cash.CASH_M, cash.CASH_Y, cash.PURCH,
-           misc.F51, misc.F52, misc.F53, misc.F55, misc.F47, misc.F48, misc.F49, misc.ZP, misc.DBST, justify.JUST)
+           livestock.C25, livestock.W26, livestock.T28, livestock.T29, cash.CASH_M, cash.CASH_Y, cash.PURCH,
+           misc.F51, misc.F52, misc.F53, misc.F55, misc.F47, misc.F48, misc.F49, misc.ZP, misc.DBST, justify.JUST, mz.MZ, mz.ZATR)
 # sheets kept from the source that referred to the sheets rebuilt here: their references are frozen at the values of the source
 FREEZE = (cash.CASH_26, "121", "Лист4", "ВП", "Лист9")
 
 
 def main() -> None:
     src, calc, out = sys.argv[1:4]
+    example = sys.argv[4] if len(sys.argv) > 4 else None  # the example of the material costs by article (optional)
     wb = load_workbook(src)
     external_left = crops.relink(wb)  # references to the workbooks of previous years -> sheets of this workbook
     sources.build_calculator(wb, calc)
@@ -53,6 +56,8 @@ def main() -> None:
     livestock.build_26(wb)
     livestock.build_25(wb, a)
     livestock.build_mtz24(wb)
+    livestock.build_feed_rate(wb, fx_obj)
+    livestock.build_feed_security(wb)
     purch = cash.build_purchases(wb)
     cash_rows = cash.build_cash_monthly(wb, a, purch)
     cash_year_rows = cash.build_cash_year(wb, cash_rows)
@@ -68,7 +73,8 @@ def main() -> None:
         "zp": misc.build_zp(wb, a),
         "dbst": misc.build_dbst(wb, a, cash_rows),
     }
-    just = justify.build(wb, a, cash_rows, cash_year_rows, rows)  # the justification sheet and its registry
+    mz_info = mz.build(wb, a, cash_year_rows, mz.read_example(example)) if example else None  # the material costs by article
+    just = justify.build(wb, a, cash_rows, cash_year_rows, rows, mz_info)  # the justification sheet and its registry
     wb["ТРУД 37"].sheet_state = "visible"
     cached = load_workbook(src, data_only=True)
     frozen, no_value = freeze_refs(wb, cached, FREEZE, REBUILT)
@@ -93,6 +99,7 @@ def main() -> None:
         "ext_frozen": ext_frozen,
         "links_dropped": links_dropped,
         "links_left": [link.file_link.Target for link in wb._external_links],
+        "mz": mz_info,
     }
     Path(out).with_suffix(".registry.json").write_text(json.dumps(registry, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"saved {out}: {len(wb.sheetnames)} sheets")

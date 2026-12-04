@@ -9,10 +9,18 @@ from openpyxl.styles import Alignment, Font
 
 from .common import INPUT_FILL, q, ref, sign_block, style_header
 from .core import COST74, REV75, clear_block, fml, put
-from .crops import FEED, MTZ24, _label, _merged_label, _wrap
+from .crops import BAL, FEED, MTZ24, _label, _merged_label, _wrap
+from .sources import fx
 from .summary import VP
 
 C25, W26, P18, M19 = "СЕБЕСТОИМОСТЬ ЖИВОТНОВОДСТВА 25", "ЖИВОЙ ВЕС 26", "ПРИВЕС 18", "МОЛОКО 19"
+T28, T29 = "ТАБЛИЦА 28", "ТАБЛИЦА 29"
+# ТАБЛИЦА 29: row of a feed -> (natural weight and feed units of its requirement in РАСЧЕТ ПОТРЕБНОСТИ В КОРМАХ, the row of
+# БАЛАНС ПРОДУКЦИИ РАСТЕН. 17 with the opening stock, the harvest and the purchases of the feed; None — the draft's own cells)
+T29_FEEDS = {7: ("D37", "C37", None), 10: ("D42", "C42", 27), 11: ("D40", "C40", 26), 14: ("D38", "C38", 24),
+             15: ("D39", "C39", 25), 16: ("D43", "C43", 28), 19: ("D45", "C45", None)}
+T29_GROUPS = {6: (7, 8), 9: (10, 11, 12), 13: (14, 15, 16)}  # «всего» lines -> their feeds
+T28_ROWS = {6: ("milk_prod", "C16"), 7: ("gain", "C32")}  # ТАБЛИЦА 28: row -> (the output of 2026 in К_ФАКТ 2026, the requirement of 2027)
 ELEMENTS = ("E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O")
 ELEMENT_NAMES = ("оплата труда", "отчисления на соц. нужды", "корма", "работы и услуги сторонних организаций",
                  "содержание ОС и амортизация", "ГСМ", "энергоресурсы", "счёт 23, 25", "прочие", "в т. ч. ветпрепараты", "в т. ч. запчасти")
@@ -226,4 +234,83 @@ def build_mtz24(wb):
             put(ws, f"{qc}{r}", "х", "M8")
             fml(ws, f"{vc}{r}", f"=ROUND(J{r}*{share},2)", "N8", "0.00")
     ws["F25"] = "А.С. Подберезский"
+    return ws
+
+
+def _feed_line(ws, r, tpl_row):
+    """A feed line of ТАБЛИЦА 29: what is used (the requirement, unless the stock and the receipts are shorter), the coverage
+    and the closing stock. `tpl_row` gives the style for the cells that were empty in the draft."""
+    g = f'=IF(N(C{r})=0,0,MIN(C{r},N(E{r})+F{r}))'
+    fml(ws, f"G{r}", g, f"G{tpl_row}", "0.0")
+    fml(ws, f"H{r}", f'=IF(N(C{r})=0,0,ROUND(N(D{r})*G{r}/C{r},2))', f"H{tpl_row}", "0.00")
+    fml(ws, f"J{r}", f'=IF(N(C{r})=0,"х",ROUND(MIN(100,(N(E{r})+F{r})/C{r}*100),1))', f"J{tpl_row}", "0.0")
+    fml(ws, f"L{r}", f"=N(E{r})+F{r}-G{r}-N(K{r})", f"L{tpl_row}", "0.0")
+
+
+def build_feed_security(wb):
+    """ТАБЛИЦА 29 (обеспеченность скота кормами): the requirement — РАСЧЕТ ПОТРЕБНОСТИ В КОРМАХ; the opening stock, the harvest
+    and the purchases — БАЛАНС ПРОДУКЦИИ РАСТЕН. 17. In the draft «израсходовано» equalled «требуется», so the coverage was
+    100 % for every feed whatever the stock; here it is calculated."""
+    ws = wb[T29]
+    ws["B3"] = "на 2027 год; тонн — в натуре и в кормовых единицах"
+    ws["B3"].font = Font(name="Times New Roman", size=11, italic=True)
+    for r, (nat, units, bal) in T29_FEEDS.items():
+        t = 10 if r == 11 else r  # зерносенаж: the cells of the requirement were empty in the draft
+        fml(ws, f"C{r}", f"={ref(FEED, nat)}", f"C{t}", "0.0")
+        fml(ws, f"D{r}", f"={ref(FEED, units)}", f"D{t}", "0.00")
+        if bal:
+            fml(ws, f"E{r}", f"={ref(BAL, f'C{bal}')}", f"E{t}", "0.0")
+            fml(ws, f"F{r}", f"={ref(BAL, f'D{bal}')}+{ref(BAL, f'E{bal}')}", f"F{t}", "0.0")
+        elif r == 7:
+            fml(ws, f"F{r}", f"=C{r}", f"F{t}", "0.0")  # compound feed: the grain of the recipes and the purchased ingredients
+        _feed_line(ws, r, t)
+    for r, lines in T29_GROUPS.items():
+        a, b = lines[0], lines[-1]
+        for col in "CDEFGHKL":
+            fml(ws, f"{col}{r}", f"=SUM({col}{a}:{col}{b})", f"{col}{r}")
+        fml(ws, f"J{r}", f'=IF(N(C{r})=0,"х",ROUND(MIN(100,(N(E{r})+F{r})/C{r}*100),1))', f"J{r}", "0.0")
+    put(ws, "B21", "Итого кормовых единиц, т к. е.", "B20")
+    ws["B21"].font = Font(name="Times New Roman", size=11, bold=True)
+    fml(ws, "D21", "=D6+D9+D13+D17+D19", "D20", "0.00")
+    fml(ws, "H21", "=H6+H9+H13+H17+H19", "D20", "0.00")
+    fml(ws, "J21", '=IF(N(D21)=0,"х",ROUND(H21/D21*100,1))', "J20", "0.0")
+    ws["B22"] = ("Примечание: потребность — РАСЧЕТ ПОТРЕБНОСТИ В КОРМАХ; запас на начало года, заготовка и покупка (сено: недостающее до "
+                 "потребности) — БАЛАНС ПРОДУКЦИИ РАСТЕН. 17; комбикорм — зерно урожая 2027 г. по рецепту и покупные компоненты; "
+                 "зелёные корма — выпас и подкормка, в потребности по рационам не учтены. Переваримый протеин и выдача кормов "
+                 "работникам — в исходных данных отсутствуют. Обеспеченность = (запас + заготовка и покупка) / потребность, не выше 100 %.")
+    ws["B22"].font = Font(name="Times New Roman", size=9, italic=True)
+    ws["B22"].alignment = Alignment(wrap_text=True, vertical="top")
+    ws.merge_cells("B22:L22")
+    ws.row_dimensions[22].height = 72
+    sign_block(ws, 24, roles=("zootechnician", "economist"), label_col="B", line_col="E")
+    ws.print_area = f"{q(T29)}!$B$1:$L$27"
+    return ws
+
+
+def build_feed_rate(wb, fx_obj):
+    """ТАБЛИЦА 28 (расход кормов на 1 ц продукции): the plan — РАСЧЕТ ПОТРЕБНОСТИ В КОРМАХ; the estimate of 2026 — the unit rates
+    of the draft times the output of the estimate of 2026 (in the draft the «2026» totals were taken from the requirement of
+    2027). Adds the totals of 2027 and the growth of the unit rate."""
+    ws = wb[T28]
+    ws["B3"] = ("Расход на 1 ц продукции — кормовых единиц на 1 т продукции. Оценка 2026 года — удельный расход проекта бизнес-плана, "
+                "итоги — на валовый надой и валовой привес оценки 2026 года (К_ФАКТ 2026); план 2027 года — РАСЧЕТ ПОТРЕБНОСТИ В КОРМАХ.")
+    ws["B3"].font = Font(name="Times New Roman", size=9, italic=True)
+    ws["B3"].alignment = Alignment(wrap_text=True, vertical="top")
+    ws.merge_cells("B3:G3")
+    ws.row_dimensions[3].height = 40
+    ws["C4"] = "Расход кормов всех видов в 2026 г. (оценка), т к. е."
+    put(ws, "F4", "Расход кормов всех видов в 2027 г. (план), т к. е.", "C4")
+    ws.merge_cells("F4:F5")
+    put(ws, "G4", "2027 к 2026, % (на 1 ц продукции)", "C4")
+    ws.merge_cells("G4:G5")
+    for r, (fact, total) in T28_ROWS.items():
+        fml(ws, f"C{r}", f"=ROUND(N(D{r})*{fx(fx_obj, fact)},3)", "C6", "0.00")
+        fml(ws, f"F{r}", f"={ref(FEED, total)}", "C6", "0.00")
+        fml(ws, f"G{r}", f'=IF(OR(N(D{r})<=0,N(E{r})<=0),"х",ROUND(E{r}/D{r}*100,1))', "D6", "0.0")
+        ws[f"G{r}"].font = Font(name="Times New Roman", size=12)  # the typed rates of the draft are italic; the growth is not
+    for col, width in (("F", 16), ("G", 11)):
+        ws.column_dimensions[col].width = width
+    clear_block(ws, 11, "B", 11, "C")  # the typed signature line of the draft -> the standard block
+    sign_block(ws, 11, roles=("director", "zootechnician", "economist"), label_col="B", line_col="D")
+    ws.print_area = f"{q(T28)}!$B$1:$G$16"
     return ws
