@@ -2,7 +2,7 @@
 from copy import copy
 
 from .common import ASM, MONTHS_RU, col_shift, q, ref, sign_block
-from .core import M75, PLAN77, REV75, clear_block, fml, put
+from .core import M75, PLAN77, REV75, clear_block, fml, growth_column, put
 
 P54, T37, PZP = "ПРИБЫЛЬ 54", "ТРУД 37", "ПЛАН ПО ЗП"
 DEPR_2026 = 3791.0          # ТЗ 4.4: depreciation, plan 2026
@@ -78,7 +78,9 @@ def build_54(wb, a, fx_obj):
     ws["C39"], ws["F39"] = "Ведущий экономист", "А.С.Подберезский"
     for addr, tpl in (("C39", "C37"), ("F39", "F37")):
         ws[addr]._style = copy(ws[tpl]._style)
-    ws.print_area = f"{q(P54)}!$B$1:$H$39"
+    # growth of 2027 to 2026 (column I): rates of rows 30–32 as the difference in percentage points
+    growth_column(ws, "I", [r for r in range(6, 33) if r != 29], "D", "E", "I4", "E4", "2027 к 2026, %", diff_rows=(30, 31, 32), span=2)
+    ws.print_area = f"{q(P54)}!$B$1:$I$39"
     return ws
 
 
@@ -182,6 +184,7 @@ def build_37(wb, a, fx_obj, zp_rows):
             fml(ws, f"{col}28", f"={col}27", f"{col}28", "0.0")
     for col in "DEFGH":  # tariff rate of the 1st category: level of the corrected plan 2026 (115 from Q3)
         put(ws, f"{col}30", 115, f"{col}30", "0")
+    growth_column(ws, "I", (*range(7, 16), *range(24, 29), 30), "D", "E", "I5", "E5", "2027 к 2026, %", diff_rows=(15,), span=2)
     ws["B35"], ws["D35"] = "Ведущий экономист", "А.С.Подберезский"
-    ws.print_area = f"{q(T37)}!$B$2:$H$35"
+    ws.print_area = f"{q(T37)}!$B$2:$I$35"
     return ws

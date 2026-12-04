@@ -11,14 +11,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from openpyxl import load_workbook
 
-from bp import cash, core, crops, labor, livestock, misc, sources, summary
-from bp.common import freeze_refs
+from bp import cash, core, crops, justify, labor, livestock, misc, sources, summary
+from bp.common import drop_unused_links, external_cells, freeze_external, freeze_refs
 
 # sheets built by this script (their layout and meaning are those of the plan of 2027)
 REBUILT = (core.REV75, core.COST74, core.FIN76, core.PLAN77, labor.P54, labor.T37, labor.PZP, summary.S68, summary.T13, summary.VP,
            crops.T11, crops.T23, crops.T13C, crops.NZP, crops.VSP, crops.BAL, crops.FEED, crops.RECIPE, crops.MTZ12, crops.MTZ24,
            livestock.C25, livestock.W26, cash.CASH_M, cash.CASH_Y, cash.PURCH,
-           misc.F51, misc.F52, misc.F53, misc.F55, misc.F47, misc.F48, misc.F49, misc.ZP, misc.DBST)
+           misc.F51, misc.F52, misc.F53, misc.F55, misc.F47, misc.F48, misc.F49, misc.ZP, misc.DBST, justify.JUST)
 # sheets kept from the source that referred to the sheets rebuilt here: their references are frozen at the values of the source
 FREEZE = (cash.CASH_26, "121", "Лист4", "ВП", "Лист9")
 
@@ -68,8 +68,13 @@ def main() -> None:
         "zp": misc.build_zp(wb, a),
         "dbst": misc.build_dbst(wb, a, cash_rows),
     }
+    just = justify.build(wb, a, cash_rows, cash_year_rows, rows)  # the justification sheet and its registry
     wb["ТРУД 37"].sheet_state = "visible"
-    frozen, no_value = freeze_refs(wb, load_workbook(src, data_only=True), FREEZE, REBUILT)
+    cached = load_workbook(src, data_only=True)
+    frozen, no_value = freeze_refs(wb, cached, FREEZE, REBUILT)
+    ext_frozen = freeze_external(wb, cached, ("ВП 2025 -",))  # a hidden legacy sheet: its links to the file of 2025 are not needed
+    links_dropped = drop_unused_links(wb)
+    external_left = external_cells(wb)  # what is left after the whole build
     wb.calculation.fullCalcOnLoad = True
     wb.save(out)
     registry = {
@@ -82,16 +87,21 @@ def main() -> None:
         "cash_rows": cash_rows,
         "cash_year_rows": cash_year_rows,
         "forms": rows,
+        "just": just,
         "frozen": frozen,
         "frozen_no_value": no_value,
+        "ext_frozen": ext_frozen,
+        "links_dropped": links_dropped,
+        "links_left": [link.file_link.Target for link in wb._external_links],
     }
     Path(out).with_suffix(".registry.json").write_text(json.dumps(registry, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"saved {out}: {len(wb.sheetnames)} sheets")
     print(f"references to the rebuilt sheets frozen in the kept sheets: {len(frozen)} cells; without a cached value: {len(no_value)}")
     for item in no_value[:20]:
         print("  ", item)
-    print(f"external references left in non-yellow sheets: {len(external_left)}")
-    for item in external_left[:60]:
+    print(f"links to other workbooks frozen in the hidden legacy sheet: {len(ext_frozen)} cells; the links forgotten: {links_dropped}")
+    print(f"external references left (all of them in the approved yellow sheets): {len(external_left)}")
+    for item in external_left[:6]:
         print("  ", item)
 
 

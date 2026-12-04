@@ -70,6 +70,55 @@ class PureHelpers(unittest.TestCase):
             if d.get("price"):
                 self.assertIn("cost", d)
 
+    def test_python_twin_of_the_live_text_formats_as_excel_text(self):
+        """fmt_ru / render_text: the wording of the Word document is the wording of the sheet with Russian numbers."""
+        from bp import justify
+        fmt, num = justify.fmt_ru, justify.NUM
+        self.assertEqual(fmt(212.85, num), "212,9")  # half away from zero on the decimal representation
+        self.assertEqual(fmt(17332.1272, num), "17\u00a0332,1")
+        self.assertEqual(fmt(-2566.4, num), "-2\u00a0566,4")
+        self.assertEqual(fmt(1180, "0"), "1180")  # no grouping in the code — no separator
+        self.assertEqual(fmt(56.24, "0.00"), "56,24")
+        self.assertEqual(fmt(0.05757, "+0.0%;-0.0%;0.0"), "+5,8%")
+        self.assertEqual(fmt(0.0, "+0.0%;-0.0%;0.0"), "0,0%")
+        self.assertEqual(fmt(-0.001, "+#,##0.0;-#,##0.0;0.0"), "0,0")  # rounded to zero: without a sign
+        self.assertEqual(fmt(-0.244, "+0.0%;-0.0%;0.0"), "-24,4%")  # a ratio, as in the {key%} placeholders
+        self.assertEqual((fmt("х", num), fmt(None, num)), ("х", "х"))
+        data = {"revenue": (16387, 17332.1272), "hc": (154, 181.7)}
+        value = lambda name: data[name.split("@")[0]][0 if name.endswith("@0") else 1]
+        self.assertEqual(justify.render_text("Численность {hc%} при выручке {revenue} тыс. руб. ({revenue%}).", value),
+                         "Численность +18,0 % при выручке 17\u00a0332,1 тыс. руб. (+5,8 %).")
+        self.assertEqual(justify.render_text("{revenue@0} → {revenue} ({revenueΔ})", value), "16\u00a0387,0 → 17\u00a0332,1 (+945,1)")
+        self.assertEqual(justify.render_text("{hc#} % к средней", value), "118,0 % к средней")
+        with self.assertRaises(ValueError):
+            justify.render_text("{hcΔ}", lambda name: "х")
+        sheet = justify.Sheet.__new__(justify.Sheet)
+        sheet.blocks = [{"key": "t", "cols": (), "raw": []}]
+        with self.assertRaises(TypeError):
+            sheet.row("k", "label", "ед.", 1, 2, "the text passed positionally")  # the text goes through text=
+        sheet.row("k", "label", "ед.", 1, 2, text="ok")
+        self.assertEqual(sheet.blocks[0]["raw"][0]["growth"], justify.RATE)
+
+    def test_growth_registry_maps_every_listed_row(self):
+        """Each row of a growth column of the forms maps to an existing justified row (the build raises on an unknown key)."""
+        from bp import justify
+        sources = justify.growth_sources({}, {}, {"51": {"total": 6, "mz": 7, "rest": 8, "kinds": [14], "feeds": 9, "own_feed": 15, "var": 30,
+                                                    "fixed": 31},
+                                                "52": {"va": 9, "hc": 10, "va_emp": 11}, "53": {"dep": 10, "inv": 17},
+                                                "55": {"vat": 6, "accrued": 7, "credit": 8, "materials": 9, "capex": 11, "profit": 17,
+                                                       "soc": 26, "total": 31},
+                                                "49": {"total": 6, "livestock": 15, "engineering": 16},
+                                                "dbst": {"rev": 7, "vp": 24, "ros": 18, "ros_sales": 19}, "zp": {"hc": 7, "share": 21}})
+        self.assertEqual(len(sources), 19)
+        for src in sources:
+            self.assertTrue(set(src["map"]) <= set(src["rows"]), src["short"])
+            self.assertTrue(set(src["diff"]) <= set(src["rows"]), src["short"])
+        by_short = {src["short"]: src for src in sources}
+        self.assertEqual(by_short["ВП2026"]["map"][16], "vpw_triticale")  # the growth cells of the gross output by product
+        self.assertEqual(by_short["СВОД 20"]["map"][13], "density_herd")  # head per 100 ha, not the herd
+        self.assertEqual(by_short["денеж. бюджет"]["map"], {})  # no cash rows: the monthly source is taken from the build registry
+        self.assertIn((summary.S68, 49), [(summary.S68, r) for r in by_short["6.8"]["diff"]])  # profitability: p.p., not %
+
 
 @unittest.skipUnless(SRC.exists() and CALC.exists(), "source files are not available")
 class EndToEnd(unittest.TestCase):
@@ -221,6 +270,59 @@ class EndToEnd(unittest.TestCase):
         self.assertAlmostEqual(z26["M48"].value, 55.3, places=6)
         self.assertEqual(z26["C50"].value, 219.8)
         self.assertEqual({x.split("!")[0] for x in self.registry["frozen"]}, {"баланс д и р помес 2026", "121", "Лист4", "ВП", "Лист9"})
+        self.assertEqual(len(self.registry["ext_frozen"]), 46)  # the hidden legacy sheet «ВП 2025 -» does not need the file of 2025
+        self.assertGreaterEqual(len(self.registry["links_dropped"]), 1)  # the links no formula uses any more are forgotten
+        self.assertEqual(len(self.registry["links_left"]), 1)  # one link stays: the approved sheets МОЛОКО 19 and ЗАГОТОВКА КОРМОВ
+        self.assertTrue(all("2025" not in t for t in self.registry["links_left"]))
+
+    def test_inject_cache_keeps_formulas_and_adds_values(self):
+        """inject_cache.py writes the values of the recalculation into the built file: the formulas and the package stay."""
+        import zipfile
+        recalc, final = TMP / "build_recalc.xlsx", TMP / "build_final.xlsx"
+        if not recalc.exists():
+            self.skipTest("the recalculation is made by test_control_figures_after_recalculation")
+        res = subprocess.run([PY, "-I", str(ROOT / "scripts" / "inject_cache.py"), str(self.build), str(recalc), str(final)],
+                             capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, (res.stdout + res.stderr)[-800:])
+        formulas, values = load_workbook(final), load_workbook(final, data_only=True)
+        self.assertTrue(str(formulas["ВЫРУЧКА ТОВАРН 7.5"]["U29"].value).startswith("="))
+        self.assertAlmostEqual(values["ВЫРУЧКА ТОВАРН 7.5"]["U29"].value, 17332.1272, delta=0.001)
+        self.assertAlmostEqual(values["ТАБЛИЦА 13"]["E76"].value, 342, delta=0.001)
+        self.assertEqual(values["ОСНОВНЫЕ ПОКАЗАТЕЛИ 6.8"]["J20"].value, "х")
+        with zipfile.ZipFile(self.build) as before, zipfile.ZipFile(final) as after:
+            self.assertEqual([i.filename for i in before.infolist()], [i.filename for i in after.infolist()])
+            self.assertIn(b'fullCalcOnLoad="1"', after.read("xl/workbook.xml"))
+        report = TMP / "verify_final.txt"
+        res = subprocess.run([PY, "-I", str(ROOT / "scripts" / "bp" / "verify.py"), str(final), str(self.build.with_suffix(".registry.json")),
+                              str(report)], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, report.read_text(encoding="utf-8")[-1500:])
+
+    def test_justification_sheet_registry_and_growth_columns(self):
+        """ОБОСНОВАНИЕ ТЕМПОВ follows 6.8; the registry points at justified rows with live texts; ПРИБЫЛЬ 54 / ТРУД 37 have
+        the growth column; the rates of ДБ-ст are the rates of ПРИБЫЛЬ 54."""
+        from bp import justify, labor, misc
+        just, forms = self.registry["just"], self.registry["forms"]
+        wb = load_workbook(self.build)
+        ws = wb[justify.JUST]
+        self.assertEqual((ws.sheet_state, wb.sheetnames.index(justify.JUST)), ("visible", wb.sheetnames.index(summary.S68) + 1))
+        self.assertGreater(len(just["registry"]), 150)
+        for entry in just["registry"]:
+            self.assertIn(entry["key"], just["rows"])
+            self.assertTrue(entry["cells"], entry["key"])
+        texts = [c for column in ("J", "B") for row in ws[f"{column}5:{column}500"] for c in row
+                 if isinstance(c.value, str) and c.value.startswith("=") and "TEXT(" in c.value]
+        self.assertGreater(len(texts), 100)  # the texts with live numbers (the rest of the texts has no placeholders)
+        registry_items = self.registry["just"]["blocks"][-1]["items"]
+        self.assertTrue(all(ws[f"J{it['row']}"].value == f"=J{self.registry['just']['registry'][i]['row']}"
+                            for i, it in enumerate(registry_items)))  # the registry repeats the text of the justified row
+        self.assertIn("IF(OR(NOT(ISNUMBER(D", ws[f"F{just['rows']['revenue']}"].value)
+        self.assertIn(q(summary.S68), ws[f"D{just['rows']['revenue']}"].value)
+        self.assertIn("709", justify.KNOWN[(justify.S20, 7)])  # the stale estimate of the approved sheet: reported, not corrected
+        self.assertEqual((wb["ПРИБЫЛЬ 54"]["I4"].value, wb["ТРУД 37"]["I5"].value), ("2027 к 2026, %", "2027 к 2026, %"))
+        self.assertTrue(wb["ПРИБЫЛЬ 54"]["I6"].value.startswith("=IF(OR(N("))
+        dbst = wb[misc.DBST]
+        self.assertEqual(dbst[f"C{forms['dbst']['ros_sales']}"].value, f"=ROUND({ref(labor.P54, 'D11')}/{ref(labor.P54, 'D6')}*100,1)")
+        self.assertEqual(dbst[f"C{forms['dbst']['vp']}"].value, f"={q(misc.T13)}!D45")
 
     def test_control_figures_after_recalculation(self):
         recalc = TMP / "build_recalc.xlsx"
@@ -233,6 +335,45 @@ class EndToEnd(unittest.TestCase):
         res = subprocess.run([PY, "-I", str(ROOT / "scripts" / "bp" / "verify.py"), str(recalc),
                               str(self.build.with_suffix(".registry.json")), str(report)], capture_output=True)
         self.assertEqual(res.returncode, 0, report.read_text(encoding="utf-8")[-3000:])
+        # the content of the Word document: the same wording with Russian numbers
+        doc_json = TMP / "doc_content.json"
+        res = subprocess.run([PY, "-I", str(ROOT / "scripts" / "doc_content.py"), str(recalc), str(self.build.with_suffix(".registry.json")),
+                              str(doc_json)], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        doc = json.loads(doc_json.read_text(encoding="utf-8"))
+        self.assertEqual(len(doc["sections"]), 11)
+        self.assertGreater(len(doc["appendix"]["rows"]), 150)
+        self.assertEqual(len(doc["appendix"]["rows"][0]["cells"]), 9)
+        tables = [p["table"] for s in doc["sections"] for p in s["parts"] if "table" in p]
+        texts = [row["cells"][-1] for t in tables if len(t["cols"]) == 7 for row in t["rows"]]
+        self.assertGreater(len(texts), 200)
+        self.assertTrue(all(t and "None" not in t and "#VALUE" not in t for t in texts))
+        self.assertTrue(texts[0].startswith("Прирост +945,1 тыс. руб. (+5,8 %): молоко +896,5"), texts[0])
+        self.assertTrue(all(len(t["cols"]) == 6 for t in tables if len(t["cols"]) != 7))  # the section explained by a paragraph
+        self.assertEqual(len(doc["notes"]["items"]), 4)
+
+    def test_word_document_renders(self):
+        """render.js (docx-js) builds the document from the content JSON; the skill's postcheck accepts it."""
+        import shutil
+        import zipfile
+        node = shutil.which("node")
+        if not node or not (ROOT / "scripts" / "docx" / "node_modules" / "docx").exists():
+            self.skipTest("node or the docx package is not installed")
+        doc_json = TMP / "doc_content.json"
+        if not doc_json.exists():
+            self.skipTest("the content JSON is built by test_control_figures_after_recalculation")
+        out = TMP / "justification.docx"
+        res = subprocess.run([node, str(ROOT / "scripts" / "docx" / "render.js"), str(doc_json), str(out)], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        with zipfile.ZipFile(out) as z:
+            xml = z.read("word/document.xml").decode("utf-8")
+            self.assertIn("Обоснование темпов роста", xml)
+            self.assertIn('w:orient="landscape"', xml)
+            self.assertEqual(xml.count("w:tblHeader"), xml.count("<w:tbl>") - 1)  # every table but the signatures repeats its header
+        postcheck = Path.home() / ".zcode/cli/plugins/cache/zcode-plugins-official/documents/0.2.10/skills/docx/scripts/postcheck.py"
+        if postcheck.exists():
+            res = subprocess.run([PY, str(postcheck), str(out)], capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(res.returncode, 0, (res.stdout + res.stderr)[-800:])
 
 
 if __name__ == "__main__":

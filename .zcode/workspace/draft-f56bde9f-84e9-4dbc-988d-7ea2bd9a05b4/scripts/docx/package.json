@@ -1,0 +1,11 @@
+{
+  "name": "bp-justification-docx",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Word document «Обоснование темпов роста» of the business-plan builder: node render.js <content.json> <out.docx>",
+  "license": "UNLICENSED",
+  "type": "commonjs",
+  "dependencies": {
+    "docx": "^9.16.2"
+  }
+}

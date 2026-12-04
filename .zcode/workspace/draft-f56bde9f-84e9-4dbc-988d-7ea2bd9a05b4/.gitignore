@@ -3,3 +3,4 @@ work/
 out/
 __pycache__/
 *.pyc
+scripts/docx/node_modules/

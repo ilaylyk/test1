@@ -28,7 +28,7 @@ def _cum(a, key: str, i: int) -> str:
 def build_68(wb, a, fx_obj):
     from .labor import P54
     ws = wb[S68]
-    ws["D3"], ws["E3"], ws["J3"] = "Факт 2026 год (оценка)", "План на 2027 год", "Темп роста план 2027 к оценке 2026, %"
+    ws["D3"], ws["E3"], ws["J3"] = "Факт 2026 год (оценка)", "План на 2027 год", "Темп роста план 2027 к оценке 2026, % или (+;-), п.п."
     # production: 2026 estimate per the presentation where the production sheets keep plan figures
     fml(ws, "D12", fx(fx_obj, "gain"), "D12", "0.0")
     fml(ws, "D13", fx(fx_obj, "adg"), "D13", "0")
@@ -46,7 +46,7 @@ def build_68(wb, a, fx_obj):
         fml(ws, f"E{r}", e, f"E{r}", fmt)
         for col, f in zip("FGHI", quarters):
             fml(ws, f"{col}{r}", f, f"{col}{r}", fmt)
-        fml(ws, f"J{r}", f'=IF(D{r}=0,"х",ROUND(E{r}/D{r}*100,1))', f"J{r}", "0.0")
+        fml(ws, f"J{r}", f'=IF(OR(N(D{r})<=0,N(E{r})<0),"х",ROUND(E{r}/D{r}*100,1))', f"J{r}", "0.0")  # a ratio of a non-positive base is "х"
 
     clear_block(ws, 38, "K", 62, "M")  # scratch to the right of the table
     for r in (39, 44):  # empty auxiliary rows of the old layout
@@ -69,6 +69,7 @@ def build_68(wb, a, fx_obj):
     fml(ws, "I53", "=E53", "I53", "0.0")
     fml(ws, "J53", "=ROUND(E53/D53*100,1)", "J53", "0.0")
     line(48, ref(REV75, "F23"), ref(REV75, "U23"), [ref(REV75, f"{c}23") for c in Q75[:3]] + ["=E48"])
+    fml(ws, "J49", '=IF(OR(N(D49)=0,N(E49)=0),"х",ROUND(E49-D49,1))', "J49", "+0.0;-0.0;0.0")  # rate: p.p.
     # receivables / payables at quarter ends, funds of the parent company, value added and investments: from ТАБЛИЦА 13
     line(54, DEBTS_2026["receivables"], ref(T13, "E103"), [ref(T13, f"{c}103") for c in TQ[:3]] + ["=E54"], "#,##0")
     line(55, DEBTS_2026["payables"], ref(T13, "E99"), [ref(T13, f"{c}99") for c in TQ[:3]] + ["=E55"], "#,##0")
@@ -128,7 +129,7 @@ def build_13(wb, a, fx_obj):
         14: f"=ROUND({ref(S20, 'D23')}/{ref(S20, 'D22')}*3.6,2)", 15: f"={ref(P17, 'M24')}",
         16: f"={fx(fx_obj, 'gain')}", 17: f"={fx(fx_obj, 'grow')}", 18: f"={fx(fx_obj, 'adg')}",
         19: f"={fx(fx_obj, 'milk_sold')}", 20: f"={fx(fx_obj, 'meat_sold')}",
-        22: f"={ref(R4, 'C7')}", 23: f"={ref(R4, 'C23')}", 24: f"={ref(R4, 'C21')}",
+        22: f"={ref(R4, 'C6')}", 23: f"={ref(R4, 'C23')}", 24: f"={ref(R4, 'C21')}",
         25: f"={ref(R4, 'C19')}+{ref(R4, 'C38')}", 26: f"={ref(R4, 'C32')}", 27: f"={ref(R4, 'C27')}",
         28: f"={ref(R4, 'D6')}", 29: f"={ref(R4, 'D23')}", 30: f"={ref(R4, 'C32')}", 31: f"={ref(R4, 'D27')}",
         32: f"={ref(R4, 'D19')}", 33: f"={ref(R4, 'D38')}",
@@ -138,9 +139,10 @@ def build_13(wb, a, fx_obj):
     for r, f in prod_2026.items():
         fml(ws, f"D{r}", f, f"D{r}", "0.00" if r == 14 else ("0.0" if r in (16, 17, 20, 28, 29, 30, 31, 32, 33) else "#,##0"))
     fml(ws, "E14", f"=ROUND({ref(S20, 'E23')}/{ref(S20, 'E22')}*3.6,2)", "E14", "0.00")
+    fml(ws, "E22", f"={ref(R4, 'H6')}", "E22", "#,##0")  # cereals and legumes as a whole, as in 6.8
     fml(ws, "AB19", ref(M19, "O24"), "AB20", "0.0")
     for r in prod_2026:
-        fml(ws, f"F{r}", f'=IF(OR(D{r}=0,E{r}=0),"х",ROUND(E{r}/D{r}*100,1))', f"F{r}", "0.0")
+        fml(ws, f"F{r}", f'=IF(OR(N(D{r})<=0,N(E{r})<=0),"х",ROUND(E{r}/D{r}*100,1))', f"F{r}", "0.0")
 
     # header of the last two columns (December, year): the look of the neighbouring header cells
     for tl, tpl, text in (("AB6", "Z6", "дек"), ("AC6", "AA6", "январь-декабрь"), ("AB42", "Z42", "=AB6"), ("AC42", "AA42", "=AC6"),
@@ -158,7 +160,7 @@ def build_13(wb, a, fx_obj):
         clear_block(ws, r, "A", r, "AC")
 
     def growth(r, diff=False):
-        f = f"=ROUND(E{r}-D{r},1)" if diff else f'=IF(OR(D{r}=0,E{r}=0),"х",ROUND(E{r}/D{r}*100,1))'
+        f = f"=ROUND(E{r}-D{r},1)" if diff else f'=IF(OR(N(D{r})<=0,N(E{r})<=0),"х",ROUND(E{r}/D{r}*100,1))'
         fml(ws, f"F{r}", f, f"F{r}", "0.0")
 
     def year(r, f, fmt="0.0"):

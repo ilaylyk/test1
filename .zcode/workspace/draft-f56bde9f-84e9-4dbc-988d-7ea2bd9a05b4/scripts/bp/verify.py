@@ -3,11 +3,15 @@
 usage: python -I scripts/bp/verify.py work/build_recalc.xlsx work/build.registry.json work/verify_report.txt
 """
 import json
+import re
 import sys
+from pathlib import Path
 
 from openpyxl import load_workbook
 
 sys.stdout.reconfigure(encoding="utf-8")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # the isolated mode (-I) does not add the script directory
+from bp.justify import KNOWN, NBSP, PH, Values, render_text  # noqa: E402
 
 ERRORS = ("#DIV/0!", "#REF!", "#VALUE!", "#NAME?", "#N/A", "#NUM!", "#NULL!", "Err:")
 
@@ -25,7 +29,7 @@ F51, F52, F53, F55, F47, F48, F49, ZP, TRUD, DBST = ("51 (затрт)", "52 (Д�
 BUILT = (REV75, COST74, FIN76, PLAN77, ASM, FACT, "ВЫРУЧКА 2027", "СЕБЕСТОИМОСТЬ 2027", "ПРИБЫЛЬ ОТ РЕАЛИЗАЦИИ 2027",
          "ПРИБЫЛЬ 54", "ТРУД 37", "ПЛАН ПО ЗП", "ОСНОВНЫЕ ПОКАЗАТЕЛИ 6.8", "ТАБЛИЦА 13", "ВП2026",
          T11, T23, T13C, NZP, VSP, BAL, FEED, RECIPE, MTZ12, MTZ24, C25, W26,
-         CASH_M, CASH_Y, CASH_26, PURCH, F51, F52, F53, F55, F47, F48, F49, ZP, DBST)
+         CASH_M, CASH_Y, CASH_26, PURCH, F51, F52, F53, F55, F47, F48, F49, ZP, DBST, "ОБОСНОВАНИЕ ТЕМПОВ")
 
 
 def main() -> None:
@@ -54,6 +58,13 @@ def main() -> None:
         nonlocal failures
         failures += 0 if value == "OK" else 1
         lines.append(f"{'OK  ' if value == 'OK' else 'FAIL'} {label:<70} {str(value):>14}")
+
+    def empty(label, items):
+        """A list of findings that has to stay empty."""
+        nonlocal failures
+        failures += 0 if not items else 1
+        lines.append(f"{'OK  ' if not items else 'FAIL'} {label:<70} {len(items):>14}")
+        lines.extend(f"       {x}" for x in items[:60])
 
     lines.append("=== 7.5 Выручка ===")
     for addr, name, exp in (("U8", "пшеница", 900 * 450 * 1.1 / 1000), ("U10", "тритикале", 675 * 320 * 1.1 / 1000),
@@ -338,6 +349,87 @@ def main() -> None:
     check("баланс д и р помес 2026: доходы = расходы (план сведён)", v(CASH_26, "D51"), v(CASH_26, "D53"), 0.01)
     show("55: НДС к уплате (возврату) 2027, тыс. руб.", v(F55, f"F{f55['vat']}"))
     show("51: материальные затраты, не раскрытые техкартами (1.1.1), 2027", v(F51, f"E{f51['rest']}"))
+
+    lines.append("=== Колонки темпа роста и ОБОСНОВАНИЕ ТЕМПОВ ===")
+    for label, value, expected, tol in (
+            ("54!I6 темп выручки", v("ПРИБЫЛЬ 54", "I6"), 105.8, 0.05), ("54!I11 темп прибыли от реализации", v("ПРИБЫЛЬ 54", "I11"), 158.3, 0.05),
+            ("54!I25 темп чистой прибыли", v("ПРИБЫЛЬ 54", "I25"), 363.8, 0.05), ("54!I31 рентабельность продаж, п.п.", v("ПРИБЫЛЬ 54", "I31"), 1.1, 0.05),
+            ("37!I7 темп численности", v(TRUD, "I7"), 118.0, 0.05), ("37!I27 темп заработной платы", v(TRUD, "I27"), 109.8, 0.05),
+            ("37!I15 доля АУП, п.п.", v(TRUD, "I15"), 0.2, 0.05), ("7.4!E19 себестоимость 1 т мяса 2026 = затраты / тонны, руб.", v(COST74, "E19"), 7800.06, 0.5),
+            ("6.8!J49 рентабельность, п.п.", v(S68, "J49"), 1.3, 0.05), ("7.7!D49 убыточная отрасль: темп не считается («х»)", v(PLAN77, "D49") == "х", True, 0),
+            ("Т13!F22 темп площади зерновых и зернобобовых", v(T13, "F22"), 107.1, 0.05),
+            ("25!Y9 темп себестоимости 1 т молока, %", v(C25, "Y9"), 105.9, 0.05), ("25!Y12 темп себестоимости 1 т привеса, %", v(C25, "Y12"), 80.9, 0.05),
+            ("ДБ-ст: рентабельность продаж 2026 (54!D31)", v(DBST, f"C{d['ros_sales']}"), v("ПРИБЫЛЬ 54", "D31"), 0.001),
+            ("ДБ-ст: рентабельность продаж 2027 (54!E31)", v(DBST, f"X{d['ros_sales']}"), v("ПРИБЫЛЬ 54", "E31"), 0.001),
+            ("ДБ-ст: объём производства = ТАБЛИЦА 13 (действующие цены)", v(DBST, f"E{d['vp']}"), v(T13, "F45"), 0.05)):
+        check(label, value, expected, tol)
+    for name in (MTZ12, MTZ24):
+        numeric = [c.coordinate for row in wb[name].iter_rows(min_col=11, max_col=11, min_row=7, max_row=30) for c in row
+                   if isinstance(c.value, (int, float))]
+        empty(f"{name[-2:]}: колонка K — темп к оценке 2026 не рассчитывается («х»)", numeric)
+
+    just = reg["just"]
+    jw, jrows = wb[just["sheet"]], just["rows"]
+    num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
+    is_err = lambda x: isinstance(x, str) and any(x.startswith(e) for e in ERRORS)
+    unmapped, differs, faults, no_text, big = [], [], [], [], set()
+    for src in just["sources"]:  # every growth cell of the forms: registered, equal to the growth of its row, explained when >= 103 %
+        form, col = wb[src["form"]], src["col"]
+        amap = {int(r): k for r, k in src["map"].items()}
+        for r in sorted(src["rows"]):
+            x = form[f"{col}{r}"].value
+            if not num(x) or r in src["diff"]:
+                continue
+            key = amap.get(r)
+            if key is None:
+                unmapped.append(f"{src['short']}!{col}{r} = {x:.1f}")
+                continue
+            own = jw[f"F{jrows[key]}"].value
+            if own == "х" and x == 0:  # a fall to zero from a non-positive base: the form shows 0.0 %, the sheet does not calculate it
+                continue
+            if not num(own) or abs(own - x) > 0.11:
+                item = f"{src['short']}!{col}{r} = {x:.1f}, в строке «{key}» {own}"
+                if (src["form"], r) in KNOWN:
+                    faults.append((item, KNOWN[(src["form"], r)]))
+                    continue
+                differs.append(item)
+            if x >= 103:
+                big.add(key)
+                text = jw[f"J{jrows[key]}"].value
+                if not (isinstance(text, str) and text.strip()) or is_err(text):
+                    no_text.append(f"{src['short']}!{col}{r} → {key}")
+    empty("реестр: каждая ячейка темпа форм включена в реестр", unmapped)
+    empty("реестр: темп формы = темп строки обоснования (допуск 0,1)", differs)
+    empty("обоснование: каждый темп ≥ 103 % имеет текст", no_text)
+    for item, reason in faults:  # defects of the approved (yellow) sheets: reported, not corrected
+        lines.append(f"ИЗВ. {item} — {reason}")
+    flagged = {e["key"] for e, it in zip(just["registry"], just["blocks"][-1]["items"]) if jw[f"G{it['row']}"].value == "+"}
+    empty("реестр: флаг «≥ 103 %» стоит ровно у строк с таким темпом в формах",
+          [f"{k}: {'флаг без темпа' if k in flagged else 'темп без флага'}" for k in sorted(big ^ flagged)])
+    lines.append(f"     реестр: строк {len(just['registry'])}, источников {len(just['sources'])}, с темпом ≥ 103 %: {len(big)}")
+
+    values = Values(wb, just["sheet"], jrows, just["named"])
+    us = lambda s: re.sub(r"\d+(?:\u00a0\d{3})*(?:,\d+)?", lambda m: m.group(0).replace(",", ".").replace(NBSP, ","), s)
+    parity = []
+    for b in just["blocks"]:
+        for it in b["items"]:
+            template = it.get("text")
+            if not template or template.startswith("="):
+                continue
+            pattern, mine, number = "^", [], False
+            for i, part in enumerate(PH.split(template)):  # the literals of the template are fixed, the numbers are captured
+                if i % 2 == 0:
+                    pattern, number = pattern + re.escape(part), False
+                elif number:
+                    mine[-1] += render_text("{" + part + "}", values)
+                else:
+                    pattern, number = pattern + "([-+\\d.,%\\u00a0 ]*)", True
+                    mine.append(render_text("{" + part + "}", values))
+            cell = jw[f"{'J' if it['kind'] == 'row' else 'B'}{it['row']}"].value
+            found = re.fullmatch(pattern + "$", cell) if isinstance(cell, str) else None
+            if found is None or [us(x) for x in mine] != list(found.groups()):
+                parity.append(f"строка {it['row']} ({it['key'] or it['kind']}): лист «{cell}» ≠ python «{render_text(template, values)}»")
+    empty("обоснование: текст листа (Excel) = текст документа (python); расхождений", parity)
 
     lines.append("=== Ошибки в пересобранных листах ===")
     n_err = 0

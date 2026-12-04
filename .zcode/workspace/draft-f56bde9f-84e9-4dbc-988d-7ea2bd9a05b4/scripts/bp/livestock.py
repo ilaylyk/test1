@@ -111,10 +111,13 @@ def build_25(wb, a):
     ws.column_dimensions["R"].width = 13
     # output and cost of the products
     # labels of the columns the draft left without headers and the growth column
-    _merged_label(ws, "V5:V6", "Себестоимость валовой продукции, 2026 г. (оценка), тыс. руб.", "W5")
-    _merged_label(ws, "Y5:Y8", "темп себестоимости, 2027 к 2026, %", "X7")
-    for r in (9, 11, 12, 17, 19):
-        fml(ws, f"Y{r}", f'=IF(OR(V{r}=0,W{r}=0),"х",ROUND(W{r}/V{r}*100,1))', "X9", "0.0")
+    _merged_label(ws, "V5:V6", "Валовая продукция в сопоставимых ценах, тыс. руб.", "W5")
+    _merged_label(ws, "Y5:Y8", "темп себестоимости единицы реализованной продукции (7.4), 2027 к 2026, %", "X7")
+    for r in (9, 11, 12, 17, 19):  # the base of 2026 exists only for the sold production of the calculator
+        put(ws, f"Y{r}", "х", "X9")
+    for r, src in ((9, 18), (12, 19)):
+        fml(ws, f"Y{r}", f'=IF(OR({ref(COST74, f"E{src}")}=0,{ref(COST74, f"H{src}")}=0),"х",ROUND({ref(COST74, f"H{src}")}/'
+                        f'{ref(COST74, f"E{src}")}*100,1))', "X9", "0.0")
     fml(ws, "U9", f"={ref(M19, 'K26')}", "U9", "#,##0.00")
     fml(ws, "V9", f"={ref(VP, 'K9')}", "V9", "#,##0.0")
     fml(ws, "W9", f"={ref(COST74, 'I18')}", "W9", cost)  # milk: annual cost of the calculator
@@ -189,7 +192,7 @@ def build_mtz24(wb):
     ws["B2"] = "РАСЧЕТ МАТЕРИАЛЬНЫХ ЗАТРАТ ПРОДУКЦИИ ЖИВОТНОВОДСТВА на 2027 год"
     ws["E4"], ws["H4"] = "2024г. (оценка)", "2027г. (план)"  # the draft form was «2014 г. (оценка) / 2025 г. (план)»: E-G are its typed values
     ws["B27"] = ("Примечание: оценка 2026 г. в разрезе элементов материальных затрат животноводства в исходных данных отсутствует — "
-                 "графы E–G приведены по последней доступной структуре, темп исчислен к ней. Затраты 2027 г. — по форме 25; "
+                 "графы E–G приведены по последней доступной структуре, темп роста к оценке 2026 г. не рассчитывается. Затраты 2027 г. — по форме 25; "
                  "по кварталам распределены равномерно.")
     ws["B27"].font = Font(name="Times New Roman", size=9, italic=True)
     ws["B27"].alignment = Alignment(wrap_text=True, vertical="top")
@@ -216,7 +219,7 @@ def build_mtz24(wb):
     for r in (8, 9, 10, 13, 14, 16, 17, 18, 21, 22, 23):
         put(ws, f"K{r}", "х", "K8")
     for r in (12, 15, 19, 20, 24):
-        fml(ws, f"K{r}", f'=IF(G{r}=0,"х",ROUND(J{r}/G{r}*100,1))', "K8", "0.0")
+        put(ws, f"K{r}", "х", "K8")  # no growth: the base is the last available structure, not the estimate of 2026
     for vc, pc, qc, share in (("N", "L", "M", 0.25), ("Q", "O", "P", 0.5), ("T", "R", "S", 0.75)):
         for r in (8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23, 24):
             put(ws, f"{pc}{r}", "х", "L8")

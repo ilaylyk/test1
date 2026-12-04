@@ -46,6 +46,23 @@ def fml(ws, addr: str, f: str, template: str | None = None, fmt: str | None = No
     return put(ws, addr, f if f.startswith("=") else "=" + f, template, fmt)
 
 
+def growth_column(ws, col, rows, base, plan, head, head_from, head_text, diff_rows=(), span=1):
+    """Growth column of a form (the technical spec: every form has 2026, 2027 and the growth). The rows get plan / base × 100
+    ('х' unless both are positive); `diff_rows` (rates) get the difference in percentage points. The header `head` is styled
+    like `head_from` and, when `span` = 2, covers the second header row too."""
+    ws[head]._style = copy(ws[head_from]._style)
+    ws[head] = head_text
+    if span == 2:
+        ws.merge_cells(f"{head}:{col}{int(head[len(col):]) + 1}")
+    for r in rows:
+        a, b = f"{base}{r}", f"{plan}{r}"
+        if r in diff_rows:
+            fml(ws, f"{col}{r}", f'=IF(OR(N({a})=0,N({b})=0),"х",ROUND({b}-{a},1))', b, "+0.0;-0.0;0.0")
+        else:
+            fml(ws, f"{col}{r}", f'=IF(OR(N({a})<=0,N({b})<=0),"х",ROUND({b}/{a}*100,1))', b, "0.0")
+    ws.column_dimensions[col].width = 11
+
+
 def clear_block(ws, r1: int, c1: str, r2: int, c2: str) -> None:
     """Drop values in the block; merged ranges crossing it are removed (they would block new values)."""
     i1, i2 = column_index_from_string(c1), column_index_from_string(c2)
@@ -200,7 +217,7 @@ def build_74(wb, a, fx_obj):
     fml(ws, "E18", f"={fxp(fx_obj, 'milk', 'G')}/D18*1000", "E8", "0.00")
     fml(ws, "F18", fxp(fx_obj, "milk", "G"), "F8", "0.0")
     fml(ws, "D19", fxp(fx_obj, "meat", "B"), "D8", "0.0")
-    fml(ws, "E19", fxp(fx_obj, "meat", "C"), "E8", "0.00")
+    fml(ws, "E19", f"={fxp(fx_obj, 'meat', 'G')}/D19*1000", "E8", "0.00")  # per tonne of the cost, as for milk
     fml(ws, "F19", fxp(fx_obj, "meat", "G"), "F8", "0.0")
 
     def total_row(r: int, rows, f2026: str | None):
@@ -316,7 +333,8 @@ def build_77(wb, a, fx_obj):
     ws.row_dimensions[52].hidden = False
 
     def growth(r: int):
-        fml(ws, f"D{r}", f'=IF(B{r}=0,"х",C{r}/B{r}*100)', "D6", "0.0")
+        guard = f'OR(N(B{r})<=0,N(C{r})<=0)' if r >= 46 else f'B{r}=0'  # profit lines: a loss or a profit of any sign has no rate
+        fml(ws, f"D{r}", f'=IF({guard},"х",ROUND(C{r}/B{r}*100,1))', "D6", "0.0")
 
     def cum_row(r: int, src: int):
         prev = None

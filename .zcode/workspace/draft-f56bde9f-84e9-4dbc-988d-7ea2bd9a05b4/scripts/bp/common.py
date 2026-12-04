@@ -1,4 +1,5 @@
 """Shared helpers for the business-plan builder."""
+import re
 from copy import copy
 
 from openpyxl.cell.cell import MergedCell
@@ -69,6 +70,41 @@ def freeze_refs(wb, cached, sheets, rebuilt) -> tuple[list, list]:
                     c.value = val
                     frozen.append(f"{title}!{c.coordinate}")
     return frozen, left
+
+
+EXT_REF = re.compile(r"\[(\d+)\]")
+
+
+def freeze_external(wb, cached, sheets) -> list:
+    """In the sheets `sheets` (hidden legacy sheets kept from the source) replace the formulas referring to other workbooks by
+    the values cached in the source `cached` (loaded with data_only): a link to a file that is not delivered is not needed."""
+    frozen = []
+    for title in sheets:
+        ws = wb[title]
+        for row in ws.iter_rows():
+            for c in row:
+                val = cached[title][c.coordinate].value
+                if (isinstance(c.value, str) and c.value.startswith("=") and EXT_REF.search(c.value)
+                        and val is not None and not (isinstance(val, str) and val.startswith("#"))):
+                    c.value = val
+                    frozen.append(f"{title}!{c.coordinate}")
+    return frozen
+
+
+def external_cells(wb) -> list:
+    """The formulas still referring to other workbooks: «Sheet!A1 = the formula»."""
+    return [f"{ws.title}!{c.coordinate} = {c.value}" for ws in wb.worksheets for row in ws.iter_rows() for c in row
+            if isinstance(c.value, str) and c.value.startswith("=") and EXT_REF.search(c.value)]
+
+
+def drop_unused_links(wb) -> list:
+    """Forget the links to other workbooks that no formula uses any more — the trailing ones only, so that the numbers of the
+    others in the formulas do not change. Returns the dropped targets."""
+    used = {int(n) for item in external_cells(wb) for n in EXT_REF.findall(item.split(" = ", 1)[1])}
+    links, dropped = wb._external_links, []
+    while links and len(links) not in used:
+        dropped.append(links.pop().file_link.Target)
+    return dropped
 
 
 class Grid:

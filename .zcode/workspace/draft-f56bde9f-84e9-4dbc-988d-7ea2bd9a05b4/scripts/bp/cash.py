@@ -222,8 +222,9 @@ class Monthly:
             return f"=ROUND(AVERAGE({','.join(cells)}),1)"
         return "=" + "+".join(cells)
 
-    def derived(self, key, label, unit, col_fn, y2026, fmt=NUM, bold=False, total=False, indent=1):
-        """A row computed from other rows: col_fn(column) -> formula for every column (months, quarters and totals); E = growth to 2026."""
+    def derived(self, key, label, unit, col_fn, y2026, fmt=NUM, bold=False, total=False, indent=1, diff=False):
+        """A row computed from other rows: col_fn(column) -> formula for every column (months, quarters and totals); E = growth to 2026
+        (a rate with diff=True: the change in percentage points)."""
         ws, r = self.ws, self.r
         self.r += 1
         self.rows[key] = r
@@ -231,7 +232,10 @@ class Monthly:
             fml(ws, f"{c}{r}", col_fn(c), fmt=fmt)
         fml(ws, f"D{r}", f"=X{r}", fmt=fmt)
         (fml if isinstance(y2026, str) and y2026.startswith("=") else put)(ws, f"C{r}", y2026, fmt=fmt)
-        fml(ws, f"E{r}", f'=IF(N(C{r})=0,"х",ROUND(X{r}/C{r}*100,1))', fmt="0.0")
+        if diff:
+            fml(ws, f"E{r}", f'=IF(OR(N(C{r})=0,N(X{r})=0),"х",ROUND(X{r}-C{r},1))', fmt="+0.0;-0.0;0.0")
+        else:
+            fml(ws, f"E{r}", f'=IF(N(C{r})=0,"х",ROUND(X{r}/C{r}*100,1))', fmt="0.0")
         self._label(r, label, unit, bold=bold, fill=TOTAL_FILL if total else None, indent=indent)
         self._style(r, bold, total)
         return r
