@@ -55,6 +55,21 @@ class PureHelpers(unittest.TestCase):
         for month, presentation in zip(sources.HC_2027[:-1], sources.HC_PATH[:-1]):  # the last month takes the rounding residue
             self.assertAlmostEqual(month / presentation, scale, delta=0.001)
 
+    def test_text_columns_never_split_a_number(self):
+        """The columns of the tables of the Word text: the width of the text; a numeric column holds its longest figure and the
+        longest word of its bold header; the header is broken into lines by whole words."""
+        import bp_text
+        header = ["Показатель", "Сумма,\nтыс. руб.", "2027 к 2026, %"]
+        rows = [["Выручка", "17\u00a0332,1", "105,8"], ["Привес", "1\u00a0111\u00a0117,6", "7"]]
+        widths = bp_text.column_widths(header, rows, "lrr", 11)
+        self.assertEqual(sum(widths), bp_text.TEXT_WIDTH)
+        self.assertEqual(widths[1], int(11 * bp_text.HALF_EM * 11 * 20) + bp_text.CELL_MARGINS)  # the longest figure
+        self.assertEqual(widths[2], int(5 * bp_text.BOLD_EM * 11 * 20) + bp_text.CELL_MARGINS)  # the longest word of the header
+        self.assertGreaterEqual(widths[0], int(10 * bp_text.HALF_EM * 11 * 20) + bp_text.CELL_MARGINS)  # «Показатель» fits
+        self.assertIsNone(bp_text.column_widths(header, rows, "lrr", 40))  # too large for the text width
+        self.assertEqual(bp_text.wrap("Сбор, т\n2026 г. (оценка)", 5), "Сбор,\nт\n2026\nг.\n(оценка)")
+        self.assertEqual(bp_text.wrap("Обеспеченность, %", 40), "Обеспеченность, %")
+
     def test_summary_layout_columns(self):
         self.assertEqual(len(summary.TM), 12)
         self.assertEqual([None] + summary.TC[1:], summary.TC)
@@ -498,6 +513,47 @@ class EndToEnd(unittest.TestCase):
         res = subprocess.run([PY, "-I", str(ROOT / "scripts" / "check_split.py"), str(main_recalc), str(self.build), str(recalc), str(SRC),
                               str(report)], capture_output=True)
         self.assertEqual(res.returncode, 0, report.read_text(encoding="utf-8")[-2500:] + res.stderr.decode("utf-8", "replace")[-1500:])
+
+    def test_text_document_follows_the_model(self):
+        """The Word text of the business plan: sections 2–6 are written in after the headings of the customer, the numbering
+        follows the table of contents, the figures are those of the model, every table is as wide as the text and repeats its
+        header on the next page."""
+        import bp_text
+        from docx import Document
+        from docx.oxml.ns import qn
+        docx_in = ROOT / "inputs" / "v3" / "bp2027_text_v3.docx"
+        recalc = TMP / "build_recalc.xlsx"
+        if not docx_in.exists():
+            self.skipTest("the text of the customer is not available")
+        if not recalc.exists():
+            self.skipTest("the recalculation is made by test_control_figures_after_recalculation")
+        out = TMP / "plan_text.docx"
+        res = subprocess.run([PY, "-I", str(ROOT / "scripts" / "bp_text.py"), str(docx_in), str(recalc), str(out)], capture_output=True)
+        self.assertEqual(res.returncode, 0, (res.stdout + res.stderr).decode("utf-8", "replace")[-1500:])
+        doc = Document(out)
+        texts = [p.text.strip() for p in doc.paragraphs]
+        body = texts[len(texts) - 1 - texts[::-1].index(bp_text.T.CH2):]  # from the chapter 2 of the body, not of the contents
+        self.assertEqual(texts.count(bp_text.T.CH2), 2)  # the table of contents and the body
+        self.assertEqual(texts.count(bp_text.T.CH4), 2)  # the new chapter stands in the body too
+        self.assertNotIn(bp_text.OLD_CH5, texts)
+        self.assertFalse([t for t in texts if t.startswith("4.") and t != bp_text.T.CH4])  # the finances are section 5
+        self.assertEqual(texts.count(bp_text.T.H56), 2)  # «5.6 Финансовый план…»: the contents and the renumbered heading
+        self.assertFalse([t for t in body if not t])  # no empty paragraph holds the place of a section any more
+        chapters = [next(p for p in reversed(doc.paragraphs) if p.text.strip() == key) for key in bp_text.CHAPTERS]
+        self.assertTrue(all(p.paragraph_format.page_break_before for p in chapters))
+        heading31 = next(p for p in reversed(doc.paragraphs) if p.text.strip() == bp_text.T.H31)  # in the body, not the contents
+        self.assertTrue(heading31.paragraph_format.keep_with_next)  # a heading does not stay alone at the foot of a page
+        self.assertEqual(len(doc.tables), 34)  # five of the customer and twenty-nine of the text
+        for table in doc.tables[5:]:
+            rows = table._tbl.findall(qn("w:tr"))
+            self.assertIsNotNone(rows[0].find(qn("w:trPr") + "/" + qn("w:tblHeader")), "the header repeats on the next page")
+            self.assertTrue(all(row.find(qn("w:trPr") + "/" + qn("w:cantSplit")) is not None for row in rows))
+            self.assertEqual(sum(int(col.get(qn("w:w"))) for col in table._tbl.tblGrid), bp_text.TEXT_WIDTH)
+        joined = "\n".join(texts) + "\n".join(c.text for t in doc.tables[5:] for row in t.rows for c in row.cells)
+        for figure in ("3\u00a0973,8", "17\u00a0332,1", "1\u00a0553,75", "109,8", "4\u00a0768,3"):
+            self.assertIn(figure, joined)
+        self.assertNotIn("None", joined)  # a missing figure would show as the word None
+        self.assertNotIn("{", joined)  # an unsubstituted placeholder of the text
 
     def test_word_document_renders(self):
         """render.js (docx-js) builds the document from the content JSON; the skill's postcheck accepts it."""
