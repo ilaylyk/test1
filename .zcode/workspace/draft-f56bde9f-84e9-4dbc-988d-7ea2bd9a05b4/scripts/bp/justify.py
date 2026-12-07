@@ -13,7 +13,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 
-from .cash import CASH_26, CASH_M, CASH_Y
+from .cash import CASH_26, CASH_M
 from .common import BORDER, HEAD_FILL, q, ref, sign_block
 from .core import COST74, PLAN77, REV75
 from .crops import BAL, FEED, R4
@@ -299,7 +299,7 @@ def _by_key(rows, keys):
     return {"rows": sorted(m), "map": m}
 
 
-def growth_sources(cash_rows, cash_year_rows, forms, mz=None):
+def growth_sources(cash_rows, forms, mz=None):
     """Growth columns of the visible forms: form, column, rows, rows where the cell is a difference (p.p.), map row -> key.
     `mz` — the material costs by article (the two annual tables); without it they are not built."""
     k68 = {6: "herd", 7: "cows", 8: "milk_total", 9: "milk_yield", 10: "fat", 11: "calves", 12: "gain_total", 13: "adg", 14: "milk_sold",
@@ -351,7 +351,6 @@ def growth_sources(cash_rows, cash_year_rows, forms, mz=None):
         {"form": T37, "short": "ТРУД 37", "col": "I", "rows": list(k37), "diff": [15], "map": k37},
         {"form": T28, "short": "табл. 28", "col": "G", "rows": [6, 7], "diff": [], "map": {6: "feed_milk", 7: "feed_gain"}},
         {"form": CASH_M, "short": "денеж. бюджет", "col": "E", "diff": [], **_by_key(cash_rows, cash)},
-        {"form": CASH_Y, "short": "Баланс", "col": "E", "diff": [], **_by_key(cash_year_rows, cash)},
         {"form": DBST, "short": "ДБ-ст", "col": "E", "diff": [dbst["ros"], dbst["ros_sales"]], **_by_key(dbst, k_dbst)},
         {"form": ZP, "short": "Зар. плата", "col": "E", "diff": [zp["share"]], **_by_key(zp, k_zp)},
         {"form": F51, "short": "51", "col": "F", "diff": [],
@@ -408,7 +407,7 @@ PURCH = ("По плану закупок (К_ЗАКУПКИ 2027, лист «П�
 BACK = "План 2026 года — обратный расчёт от оценки и процента выполнения по разделу 6 ТЗ."
 
 
-def build(wb, a, cash_rows, cash_year_rows, forms, mz=None):
+def build(wb, a, cash_rows, forms, mz=None):
     """The sheet and its registry: blocks, rows and the growth sources (for verify.py and doc_factors.py)."""
     s = Sheet(wb)
     s.name("agro_ha", "ЗЕМЛЕПОЛЬЗОВАНИЕ", "B6")
@@ -981,7 +980,7 @@ def build(wb, a, cash_rows, cash_year_rows, forms, mz=None):
     s.row("payroll", "Оплата труда с отчислениями на социальные нужды", "тыс. руб.", *cash("payroll"),
           text="Фонд оплаты труда с отчислениями {payroll%}: численность {hc%} × заработная плата {wage%}.")
     s.row("purch", "Закупки товарно-материальных ценностей по плану закупок", "тыс. руб.", *cash("purch"),
-          text="План закупок 2027 года ниже плана 2026 года.")
+          text="План закупок 2027 года к плану 2026 года (2026 — по статьям бюджета 2026 года): {purch%}.")
     s.row("p_zoo", "в т. ч. зоотехническая служба", "тыс. руб.", *cash("p_zoo"), text=PURCH, sub=True)
     s.row("p_vet", "в т. ч. ветеринарная служба", "тыс. руб.", *cash("p_vet"), text=PURCH, sub=True)
     s.row("p_agro", "в т. ч. агрономическая служба", "тыс. руб.", *cash("p_agro"), text=PURCH, sub=True)
@@ -1045,7 +1044,7 @@ def build(wb, a, cash_rows, cash_year_rows, forms, mz=None):
     s.layout()
 
     # ---- М. реестр темпов: every growth cell of the visible forms -> the justified row
-    sources = growth_sources(cash_rows, cash_year_rows, forms, mz)
+    sources = growth_sources(cash_rows, forms, mz)
     keys, where = [], {}
     for src in sources:
         for row, key in sorted(src["map"].items()):

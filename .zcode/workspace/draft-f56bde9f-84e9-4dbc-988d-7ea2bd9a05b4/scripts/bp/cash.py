@@ -9,8 +9,8 @@ from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 
 from .common import BORDER, HEAD_FILL, TOTAL_FILL, new_sheet, q, ref, sign_block
-from .core import HID75, M75, REV75, fml, put
-from .crops import MTZ12, MTZ24
+from .core import HID75, M75, REV75, clear_block, fml, put
+from .crops import MTZ12, MTZ24, T11, T23
 
 ZAK, ZAK_CMP = "ПЛАН ЗАКУПОК 2027", "ПЛАН ЗАКУПОК 2027 к 2026"
 PURCH = "К_ЗАКУПКИ 2027"
@@ -37,6 +37,22 @@ REPAIR_CATEGORIES = {  # categories of the current purchases of the engineering 
 }
 P_KEY, P_M0 = 20, 8  # purchases helper: column of the budget key, first month column
 P_GROUP = "U"  # purchases helper: column of the form 49 group
+P_ARTICLE = 22  # purchases helper: column of the article of the expenses of the source sheet «Баланс»
+BALANCE_ARTICLES = {  # the expense articles of the source «Баланс»: key -> (label, row of the 2026 budget «баланс д и р помес 2026»)
+    "feed": ("корма", 55), "vet": ("медикаменты", 56), "fert": ("минеральные удобрения", 57), "prot": ("средства защиты", 58),
+    "seeds": ("семена", 59), "spares": ("зап.части и ремонтные материалы", 63), "inventory": ("инвентарь", 64),
+    "workwear": ("спецодежда", 65), "stationery": ("канцтовары", 66), "other": ("прочие", 71),
+}
+SERVICE_ARTICLES = {"zoo": ("feed", "spares", "inventory"), "vet": ("vet",), "agro": ("fert", "prot", "seeds"),
+                    "eng": ("workwear", "stationery", "other"), "canteen": ()}  # the articles of the 2026 budget of every line
+FEED_ITEMS = ("Шрот", "Меласса", "Жом", "МЕЛ МОЛОТЫЙ", "Соль", "Кормовые добавки", "Минерально-витаминные добавки", "Консерванты",
+              "Сода")
+FERTILIZERS = ("Карбамид", "Калий хлористый", "КАС", "Сульфат амония", "Суперфосфат")
+WORKWEAR = ("Сапоги", "Ботинки", "Костюмы", "Респираторы", "Перчатки", "Пояса", "Нательное белье", "Фартуки", "Наколенники",
+            "Наушники", "Очки", "Защита глаз", "Головные уборы", "Инвентарь мягкий")
+INVENTORY = ("Хоз.принадлежности", "Инвентарь", "Шкафы", "Тара", "Инструмент")
+BAL_CROPS = {9: (8, (8,)), 11: (9, (9,)), 13: (10, (10,)), 15: (11, (12,)), 17: (12, (14,)), 19: (15, (17,)), 21: (13, (15,)),
+             23: (14, (16,)), 25: (16, (26, 28))}  # a crop line of «Баланс» -> the line of 7.5 (2027) and of the form 11 (2026)
 MCOLS = ["G", "H", "I", "K", "L", "M", "O", "P", "Q", "S", "T", "U"]  # months of the cash budget
 QCOLS = ["F", "J", "N", "R"]  # quarters
 NUM = "#,##0.0"
@@ -67,16 +83,46 @@ def read_purchases(wb):
     return items
 
 
+def balance_article(key, category, name) -> str:
+    """The expense article of the source «Баланс» a purchased item belongs to: by its service, category and name."""
+    cat, nm = (str(category) if category else "").strip().lower(), str(name).strip().lower()
+    if key == "eng_inv":
+        return "inv"
+    if key in ("canteen", "vet"):
+        return "other" if key == "canteen" else "vet"
+    if key == "agro":
+        if nm.startswith("семена"):
+            return "seeds"
+        return "prot" if "защиты растений" in nm else "fert" if nm.startswith(tuple(w.lower() for w in FERTILIZERS)) else "other"
+    if key == "zoo":
+        if nm.startswith(("запасные части", "текущий ремонт", "побелка", "известь")):
+            return "spares"
+        if nm.startswith(("инвентарь", "молочное такси", "юрта", "ошейники", "чесалки")):
+            return "inventory"
+        if nm.startswith(tuple(w.lower() for w in FEED_ITEMS)):
+            return "feed"
+        return "vet" if any(w in nm for w in ("семя", "осеменения", "лаборатории", "тест-система")) else "other"
+    # the engineering service and the other departments
+    if cat.startswith("канцтовары"):
+        return "stationery"
+    if cat.startswith(tuple(w.lower() for w in WORKWEAR)):
+        return "workwear"
+    if cat.startswith(tuple(w.lower() for w in INVENTORY)):
+        return "inventory"
+    return "other" if cat.startswith(("моющие", "химикаты", "конструкции", "разное")) or nm.startswith("аттестация") else "spares"
+
+
 def build_purchases(wb):
-    """Hidden helper: one row per item of the purchases plan, the yearly cost spread over the months by the quantities."""
+    """Hidden helper: one row per item of the purchases plan, the yearly cost spread over the months by the quantities; the
+    totals by the line of the budget and by the expense article of the source sheet «Баланс»."""
     ws = new_sheet(wb, PURCH)
     ws["B1"] = "Вспомогательный расчёт: план закупок 2027 (жёлтый лист «ПЛАН ЗАКУПОК 2027») — стоимость позиций по месяцам, тыс. руб."
     ws["B1"].font = Font(name="Times New Roman", size=12, bold=True)
     ws["B2"] = ("Стоимость за год переносится из жёлтого листа (руб.) и распределяется по месяцам пропорционально количеству "
-                "месяца: цен по месяцам в плане нет.")
+                "месяца: цен по месяцам в плане нет. Статья баланса — статья расхода листа «Баланс», к которой отнесена позиция.")
     ws["B2"].font = Font(name="Times New Roman", size=10, italic=True)
     head = ["№", "Строка бюджета", "Категория", "Номенклатура", "Ед. изм.", "Кол-во за год", "Стоимость за год, руб."]
-    head += [f"стоим., {m}" for m in ("янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек")] + ["Строка бюджета", "Группа табл. 49"]
+    head += [f"стоим., {m}" for m in ("янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек")] + ["Строка бюджета", "Группа табл. 49", "Статья баланса"]
     for i, text in enumerate(head, 1):
         c = ws.cell(4, i, text)
         c.font = Font(name="Times New Roman", size=9, bold=True)
@@ -84,7 +130,7 @@ def build_purchases(wb):
         c.border = BORDER
         c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
     ws.row_dimensions[4].height = 42
-    for col, width in (("B", 30), ("C", 22), ("D", 40), ("E", 10), ("F", 12), ("G", 16), ("T", 13), (P_GROUP, 14)):
+    for col, width in (("B", 30), ("C", 22), ("D", 40), ("E", 10), ("F", 12), ("G", 16), (P_GROUP, 14), (get_column_letter(P_ARTICLE), 14)):
         ws.column_dimensions[col].width = width
     for i in range(P_M0, P_M0 + 12):
         ws.column_dimensions[get_column_letter(i)].width = 9.5
@@ -99,6 +145,7 @@ def build_purchases(wb):
         vals += [f'=IF(({total_qty})=0,0,ROUND($G{r}*{z}!{c}{src}/({total_qty})/1000,3))' for c in ZAK_Q]
         vals.append(key)
         vals.append(REPAIR if key == "eng" and str(category).strip() in REPAIR_CATEGORIES else "")
+        vals.append(balance_article(key, category, name))
         for i, v in enumerate(vals, 1):
             c = ws.cell(r, i, v)
             c.font = Font(name="Times New Roman", size=9)
@@ -131,6 +178,22 @@ def build_purchases(wb):
         c.number_format = "#,##0.00" if i == 7 else NUM
         c.font = Font(name="Times New Roman", size=10, bold=True)
     r += 2
+    articles, ac = {}, get_column_letter(P_ARTICLE)
+    for key, (label, _) in BALANCE_ARTICLES.items():  # the items by the expense article of the source «Баланс»
+        articles[key] = r
+        ws.cell(r, 1, key)
+        ws.cell(r, 2, f"Расход листа «Баланс»: {label} (статьи плана закупок)")
+        for i in (7, *range(P_M0, P_M0 + 12)):
+            col = get_column_letter(i)
+            c = ws.cell(r, i, f"=SUMIFS({col}${first}:{col}${last},${ac}${first}:${ac}${last},$A{r})")
+            c.number_format = "#,##0.00" if i == 7 else NUM
+        for i in range(1, P_ARTICLE + 1):
+            c = ws.cell(r, i)
+            c.font = Font(name="Times New Roman", size=10, bold=True)
+            c.fill = TOTAL_FILL
+        r += 1
+    rows["articles"] = articles
+    r += 1
     h = get_column_letter(P_M0)
     notes = (
         ("Контроль: итог плана закупок по позициям, тыс. руб.", f"=ROUND(G{rows['all']}/1000,1)"),
@@ -141,8 +204,8 @@ def build_purchases(wb):
         ws.cell(r + n, 2, text).font = Font(name="Times New Roman", size=10)
         ws.cell(r + n, P_M0, formula).number_format = NUM
     ws.cell(r + len(notes), 2, f"Позиций плана с оценкой стоимости: {len(items)}.").font = Font(name="Times New Roman", size=10)
-    ws.print_area = f"{q(PURCH)}!$A$1:${P_GROUP}${r + len(notes)}"
-    return {"first": first, "last": last, "rows": rows, "n_items": len(items), "items": items}
+    ws.print_area = f"{q(PURCH)}!$A$1:${get_column_letter(P_ARTICLE)}${r + len(notes)}"
+    return {"first": first, "last": last, "rows": rows, "n_items": len(items), "items": items, "articles": articles}
 
 
 def quarter_even(a, key: str, i: int) -> str:
@@ -298,8 +361,8 @@ def _title(ws, text, note, top, label="Вид доходов и расходов
 
 
 NOTE_2026 = ("тыс. руб., суммы к оплате с НДС; поступления и платежи — в месяце начисления (изменение дебиторской и кредиторской "
-             "задолженности не учитывается). Графа «2026 г.»: доходы, оплата труда и господдержка — оценка; закупки, топливо, "
-             "энергия и услуги — план 2026 г. (оценка в разрезе статей отсутствует).")
+             "задолженности не учитывается). Графа «2026 г.»: доходы, оплата труда и господдержка — оценка; закупки — по статьям "
+             "бюджета 2026 г., топливо, энергия и услуги — план 2026 г. (оценка исполнения в разрезе статей отсутствует).")
 TOP = ("2026 г. (оценка)", "2027 г. (план)", "2027 к 2026, %", "1 квартал", "январь", "февраль", "март", "2 квартал", "апрель", "май",
        "июнь", "3 квартал", "июль", "август", "сентябрь", "4 квартал", "октябрь", "ноябрь", "декабрь", "январь–июнь",
        "январь–сентябрь", "январь–декабрь")  # columns C..X of the monthly layout
@@ -312,7 +375,10 @@ def build_cash_monthly(wb, a, purch):
     m = Monthly(ws)
     pm = [get_column_letter(P_M0 + i) for i in range(12)]  # month columns of the purchases helper
     pcol = lambda key, i: f"={ref(PURCH, f'{pm[i]}{purch['rows'][key]}')}"
-    z26, plan = q(CASH_26), lambda cells: "=ROUND((" + "+".join(ref(ZAK_CMP, c) for c in cells) + ")/1000,1)"
+    z26 = q(CASH_26)
+    # 2026: the lines of the branch budget (plan; there is no estimate by article or by line)
+    b26 = lambda row: f"{z26}!D{row}"
+    arts = lambda keys: "=" + "+".join(b26(BALANCE_ARTICLES[k][1]) for k in keys) if keys else 0
     zero = lambda i: 0
     # ---------------------------------------------------------------- incomes
     m.head("ДОХОДЫ")
@@ -340,9 +406,9 @@ def build_cash_monthly(wb, a, purch):
     m.flow("payroll", "Оплата труда с отчислениями на социальные нужды", "тыс. руб.",
            lambda i: f"={a.m('fund_all_m', i)}+{a.m('contrib_m2', i)}", f"={ref(T13, 'D81')}+{ref(T13, 'D82')}")
     m.flow("purch", "Закупки товарно-материальных ценностей по плану закупок", "тыс. руб.",
-           lambda i: "=" + "+".join(pcol(k, i)[1:] for k in OPERATING), plan(("B14",)), bold=True, total=True)
+           lambda i: "=" + "+".join(pcol(k, i)[1:] for k in OPERATING), arts(BALANCE_ARTICLES), bold=True, total=True)
     for key in OPERATING:
-        m.flow("p_" + key, "в т.ч. " + SERVICES[key][0], "тыс. руб.", lambda i, key=key: pcol(key, i), plan(SERVICES[key][1]), indent=2)
+        m.flow("p_" + key, "в т.ч. " + SERVICES[key][0], "тыс. руб.", lambda i, key=key: pcol(key, i), arts(SERVICE_ARTICLES[key]), indent=2)
     m.flow("p_inv", "справочно: приобретение оборудования (инвестиционная деятельность)", "тыс. руб.",
            lambda i: pcol("eng_inv", i), "х", indent=2)
     fuel, el, works, l24 = ref(MTZ12, "J15"), ref(MTZ12, "J13"), ref(MTZ12, "J20"), q(MTZ24)
@@ -351,7 +417,8 @@ def build_cash_monthly(wb, a, purch):
     m.flow("energy", "Электроэнергия и природный газ", "тыс. руб.",
            lambda i: f"=ROUND(({el}*{q_share(a, 'el_q', i)}+({l24}!$J$11+{l24}!$J$12)/12)*1.2,1)", f"={z26}!D61")
     m.flow("services", "Работы и услуги сторонних организаций", "тыс. руб.",
-           lambda i: f"=ROUND(({works}*{q_share(a, 'works_q', i)}+{l24}!$J$19/12)*1.2,1)", f"={z26}!D68")
+           lambda i: f"=ROUND(({works}*{q_share(a, 'works_q', i)}+{l24}!$J$19/12)*1.2,1)",
+           f"={b26(68)}+{b26(70)}+{b26(62)}")  # 2026: works and services, communications, water of the budget
     m.flow("smeta", "Прочие расходы текущей деятельности (смета потребления)", "тыс. руб.", lambda i: f"={quarter_even(a, 'smeta', i)}", f"={ref(P54, 'D13')}")
     m.flow("lease", "Лизинговые платежи", "тыс. руб.", lambda i: f"={quarter_even(a, 'lease_pay', i)}", f"={ref(P54, 'D19')}")
     m.flow("interest", "Проценты по кредитам", "тыс. руб.", lambda i: f"={quarter_even(a, 'interest', i)}", f"={ref(P54, 'D20')}")
@@ -400,58 +467,102 @@ def build_cash_monthly(wb, a, purch):
     return m.rows
 
 
-def build_cash_year(wb, rows):
-    """«Баланс»: the same budget by quarters and cumulative periods (reads the monthly sheet). Returns the rows of the annual sheet."""
-    ws = _layout(wb, CASH_Y, 74)
-    _title(ws, "Баланс расходов и доходов (движение денежных средств) филиала «Бубны» на 2027 год",
-           "тыс. руб., с НДС; нарастающим итогом. Состав статей и источники — лист «баланс доходов и расходов помес».",
-           ("2026 г. (оценка)", "2027 г. (план)", "2027 к 2026, %", "январь–март", "январь–июнь", "январь–сентябрь", "январь–декабрь"))
-    keys = ("crops", "liv", "other", "revenue", "loans", "subsidy", "lease_sub", "other_inc", "income",
-            "payroll", "purch", "p_zoo", "p_vet", "p_agro", "p_eng", "p_canteen", "fuel", "energy", "services", "smeta", "lease",
-            "interest", "principal", "expense", "net", "cash0", "cash", "need", "excess", "net_nosub", "invest", "mingaz", "depr")
-    sections = {"crops": "ДОХОДЫ", "payroll": "РАСХОДЫ", "net": "БАЛАНС ДЕНЕЖНЫХ СРЕДСТВ", "invest": "СПРАВОЧНО (вне текущего денежного потока филиала)"}
-    src, r, year_rows = wb[CASH_M], 5, {}
-    for key in keys:
-        if key in sections:
-            for i in range(1, 10):
-                c = ws.cell(r, i)
-                c.fill = HEAD_FILL
-                c.border = BORDER
-            c = ws.cell(r, 1, sections[key])
-            c.font = Font(name="Times New Roman", size=12, bold=True)
-            r += 1
-        sr = rows[key]
-        year_rows[key] = r
-        bold = bool(src[f"A{sr}"].font.bold)
-        total = src[f"X{sr}"].fill.fill_type == "solid"
-        for i in range(1, 10):
-            c = ws.cell(r, i)
-            c.border = BORDER
-            if total:
-                c.fill = TOTAL_FILL
-        c = ws.cell(r, 1, str(src[f"A{sr}"].value).strip())
-        c.font = Font(name="Times New Roman", size=11, bold=bold)
-        c.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
-        ws.cell(r, 2, src[f"B{sr}"].value).font = Font(name="Times New Roman", size=11)
-        for ci, mcol in zip(range(3, 10), ("C", "D" if key == "cash0" else "X", "E", "F", "V", "W", "X")):
-            c = ws.cell(r, ci)
-            c.border = BORDER
-            if key == "cash0" and ci > 4:  # the opening balance has no periods
-                c.value, c.number_format = "х", "General"
-            else:
-                c.value = f"={ref(CASH_M, f'{mcol}{sr}')}"
-                c.number_format = "0.0" if mcol == "E" else NUM
-            c.font = Font(name="Times New Roman", size=11, bold=bold)
-            c.alignment = Alignment(horizontal="right" if key != "cash0" or ci == 4 else "center", vertical="center")
-        if key == "cash0":
-            ws.cell(r, 3).value = "х"
-        r += 1
-    sign_block(ws, r + 1, roles=("director", "economist"), label_col="A", line_col="F")
-    ws.print_area = f"{q(CASH_Y)}!$A$1:$I${r + 5}"
-    ws.page_setup.orientation = "landscape"
-    ws.page_setup.fitToWidth = 1
-    ws.sheet_properties.pageSetUpPr.fitToPage = True
-    return year_rows
+def build_balance(wb, rows, purch):
+    """«Баланс» in the layout of the source file: its rows 6–60 and columns D–H keep their places and their look (no restyling,
+    no new rows). D = 2026 (estimate), E = 2027 (plan), F–H = January–March, January–June, January–September.
+    The sources: 7.5 (the revenue by product), the monthly budget (the lines of money), the purchases helper (the items by the
+    expense article), the budget of 2026 (the articles of the last year). The money of УП «МИНГАЗ» (rows 34 and 58) covers the
+    deficit of the operating flow, so the balance of row 59 is zero at the end of every period. Returns the rows of the sheet."""
+    ws, m, z26, p = wb[CASH_Y], q(CASH_M), q(CASH_26), q(PURCH)
+    ws["B2"] = "Баланс расходов и доходов на 2027 год"
+    ws["D5"], ws["E5"] = 2026, 2027
+    clear_block(ws, 6, "D", 60, "H")  # the draft: the references to the cells that do not exist any more
+    r75, f11, f23 = q(REV75), q(T11), q(T23)
+    month = lambda c, row: f"{m}!{c}{row}"  # a cell of the monthly budget
+    out = {"income": 6, "crops": 7, "liv": 27, "loans": 33, "mingaz_in": 34, "subsidy": 35, "other_inc": 38, "payroll": 40,
+           "fuel": 46, "energy": 47, "services": 53, "expense": 39, "mingaz_out": 58, "net": 59}
+
+    def line(r, d, e, f, g, h):
+        for col, formula in zip("DEFGH", (d, e, f, g, h)):
+            ws[f"{col}{r}"] = formula
+
+    def flow(r, key, d=None):  # a line of the monthly budget: the year and the cumulative quarters
+        t = lambda c: month(c, rows[key])
+        line(r, d or f"={t('C')}", f"={t('X')}", f"={t('F')}", f"={t('F')}+{t('J')}", f"={t('F')}+{t('J')}+{t('N')}")
+
+    def product(r, row, d):  # 7.5: a product line (its quarter columns hold the quarter itself)
+        t = lambda c: f"{r75}!{c}{row}"
+        line(r, d, f"={t('U')}", f"={t('Y')}", f"={t('Y')}+{t('AC')}", f"={t('Y')}+{t('AC')}+{t('AG')}")
+
+    def product_qty(r, row):  # 7.5: the tonnes (the monthly quantities are the hidden columns)
+        cells = lambda n: ",".join(f"{r75}!{c}{row}" for c in HID75[:n])
+        line(r, "х", f"={r75}!G{row}", f"=SUM({cells(3)})", f"=SUM({cells(6)})", f"=SUM({cells(9)})")
+
+    def article(r, key, extra=()):  # an expense article: the 2026 budget and the items of the purchases plan
+        a, ex = purch["articles"][key], [f"={z26}!D{BALANCE_ARTICLES[key][1]}"]
+        first, h = get_column_letter(P_M0), get_column_letter(P_M0 + 11)
+        ex += [f"={p}!G{a}/1000", f"=SUM({p}!{first}{a}:{get_column_letter(P_M0 + 2)}{a})", f"=SUM({p}!{first}{a}:{get_column_letter(P_M0 + 5)}{a})",
+               f"=SUM({p}!{first}{a}:{get_column_letter(P_M0 + 8)}{a})"]
+        for row in extra:  # the lines of the monthly budget added to the article
+            ex = [f"{x}+{y}" for x, y in zip(ex, (f"{month('C', row)}", f"{month('X', row)}", f"{month('F', row)}",
+                                                         f"{month('F', row)}+{month('J', row)}",
+                                                         f"{month('F', row)}+{month('J', row)}+{month('N', row)}"))]
+        line(r, *ex)
+
+    # ---- incomes
+    for r, (src, old) in BAL_CROPS.items():
+        product(r, src, "=" + "+".join(f"N({f11}!G{x})*1.1" for x in old))  # the estimate of 2026 is without VAT in the form 11
+        product_qty(r + 1, src)
+        ws[f"D{r + 1}"] = "=" + "+".join(f"N({f11}!E{x})" for x in old)
+    # the crop products that are not allocated by crops in the estimate of 2026 = the remainder up to the line of the budget
+    ws["D25"] = f"={month('C', rows['crops'])}-(" + "+".join(f"D{r}" for r in BAL_CROPS if r != 25) + ")"
+    total = {c: "=" + "+".join(f"{c}{r}" for r in BAL_CROPS) for c in "DEFGH"}
+    line(7, *[total[c] for c in "DEFGH"])
+    product(29, 19, f"={r75}!F19")
+    line(30, f"={f23}!E10", f"={f23}!I10", f"={f23}!M10", f"={f23}!Q10", f"={f23}!U10")
+    product(31, 20, f"={r75}!F20")
+    line(32, f"={f23}!E8", f"={f23}!I8", f"={f23}!M8", f"={f23}!Q8", f"={f23}!U8")
+    line(27, *["=" + c + "29+" + c + "31" for c in "DEFGH"])
+    flow(33, "loans")
+    nc = rows["net_c"]  # the operating balance, cumulative by months
+    cum = lambda n: ",".join(month(c, nc) for c in MCOLS[:n])  # the operating balance, cumulative
+    line(34, f"=MAX(0,-{month('C', nc)})", f"=MAX(0,-MIN({cum(12)}))", f"=MAX(0,-MIN({cum(3)}))",
+         f"=MAX(0,-MIN({cum(6)}))", f"=MAX(0,-MIN({cum(9)}))")
+    flow(35, "subsidy")
+    for col in "DEFGH":  # the shares of the budget of 2026: the premiums for the milk and for the cattle
+        ws[f"{col}36"] = f"={col}35*{z26}!$D$48/{z26}!$D$47"
+        ws[f"{col}37"] = f"={col}35-{col}36"
+    t = lambda c: f"{r75}!{c}23"  # the other revenue + the sale of the fixed assets + the lease subsidy
+    line(38, f"={t('F')}+{month('C', rows['other_inc'])}+{month('C', rows['lease_sub'])}",
+         f"={t('U')}+{month('X', rows['other_inc'])}+{month('X', rows['lease_sub'])}",
+         f"={t('Y')}+{month('F', rows['other_inc'])}+{month('F', rows['lease_sub'])}",
+         f"={t('Y')}+{t('AC')}+{month('F', rows['other_inc'])}+{month('J', rows['other_inc'])}+{month('F', rows['lease_sub'])}+{month('J', rows['lease_sub'])}",
+         f"={t('Y')}+{t('AC')}+{t('AG')}+" + "+".join(f"{month(c, rows[k])}" for k in ("other_inc", "lease_sub") for c in ("F", "J", "N")))
+    line(6, *["=" + "+".join(f"{c}{r}" for r in (7, 27, 33, 34, 35, 38)) for c in "DEFGH"])
+    # ---- expenses
+    flow(40, "payroll")
+    for r, key in ((41, "feed"), (42, "vet"), (43, "fert"), (44, "prot"), (45, "seeds"), (49, "spares"), (50, "inventory"),
+                   (51, "workwear"), (52, "stationery")):
+        article(r, key)
+        out[key] = r
+    flow(46, "fuel")
+    flow(47, "energy")
+    for r, row in ((48, 62), (56, 70)):  # water and communications: the budget of 2026 only (the plan of 2027 has no such lines)
+        line(r, f"={z26}!D{row}", 0, 0, 0, 0)
+    s = rows["services"]
+    line(53, f"={z26}!D68", f"={month('X', s)}", f"={month('F', s)}", f"={month('F', s)}+{month('J', s)}",
+         f"={month('F', s)}+{month('J', s)}+{month('N', s)}")
+    flow(54, "interest")
+    flow(55, "principal")
+    article(57, "other", (rows["smeta"], rows["lease"]))  # the other purchases, the estimate consumption, the lease
+    out["other"] = 57
+    line(58, 0, f"=E34-MAX(0,-{month('U', nc)})", f"=F34-MAX(0,-{month('I', nc)})", f"=G34-MAX(0,-{month('M', nc)})",
+         f"=H34-MAX(0,-{month('Q', nc)})")
+    for col in "DEFGH":
+        ws[f"{col}39"] = f"=SUM({col}40:{col}58)"
+        ws[f"{col}59"] = f"={col}6-{col}39"
+        ws[f"{col}60"] = f"={col}59"
+    return out  # the page setup of the source stays as it was: portrait, the print area A2:H60
 
 
 def fix_cash_2026(wb):

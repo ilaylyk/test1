@@ -60,8 +60,8 @@ def main() -> None:
     livestock.build_feed_security(wb)
     purch = cash.build_purchases(wb)
     cash_rows = cash.build_cash_monthly(wb, a, purch)
-    cash_year_rows = cash.build_cash_year(wb, cash_rows)
     cash.fix_cash_2026(wb)
+    balance = cash.build_balance(wb, cash_rows, purch)  # «Баланс» in the layout of the source file
     rows = {
         "51": misc.build_51(wb),
         "52": misc.build_52(wb, fx_obj),
@@ -73,8 +73,8 @@ def main() -> None:
         "zp": misc.build_zp(wb, a),
         "dbst": misc.build_dbst(wb, a, cash_rows),
     }
-    mz_info = mz.build(wb, a, cash_year_rows, mz.read_example(example)) if example else None  # the material costs by article
-    just = justify.build(wb, a, cash_rows, cash_year_rows, rows, mz_info)  # the justification sheet and its registry
+    mz_info = mz.build(wb, a, cash_rows, mz.read_example(example)) if example else None  # the material costs by article
+    just = justify.build(wb, a, cash_rows, rows, mz_info)  # the justification sheet and its registry
     wb["ТРУД 37"].sheet_state = "visible"
     cached = load_workbook(src, data_only=True)
     frozen, no_value = freeze_refs(wb, cached, FREEZE, REBUILT)
@@ -91,7 +91,7 @@ def main() -> None:
         "external_left": external_left,
         "purch": purch,
         "cash_rows": cash_rows,
-        "cash_year_rows": cash_year_rows,
+        "balance": balance,
         "forms": rows,
         "just": just,
         "frozen": frozen,

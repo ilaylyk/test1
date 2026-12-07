@@ -483,7 +483,10 @@ def fxp(fx_obj: Facts, prod: str, col: str) -> str:
 # ----------------------------------------------------------------------------------------------
 # Assumptions 2027
 # ----------------------------------------------------------------------------------------------
-HC_2027 = [175.7, 176.3, 176.9, 181.3, 182.3, 183.3, 183.4, 184.1, 184.8, 184.5, 184.1, 183.7]
+HC_TOTAL_2027 = 172.0  # the average headcount of 2027: the figure of the customer (the presentation of 02.12.2026 had 181.7)
+HC_PATH = [175.7, 176.3, 176.9, 181.3, 182.3, 183.3, 183.4, 184.1, 184.8, 184.5, 184.1, 183.7]  # the shape of the presentation
+HC_2027 = [round(x * HC_TOTAL_2027 * 12 / sum(HC_PATH), 1) for x in HC_PATH]
+HC_2027[-1] = round(HC_TOTAL_2027 * 12 - sum(HC_2027[:-1]), 1)  # the average of the year is exactly HC_TOTAL_2027
 WAGE_BASE = [[3020, 3050, 3080], [3160, 3190, 3220], [3280, 3315, 3350], [3470, 3500, 3530]]
 WAGE_TARGET_CUM = [3050.0, 3120.0, 3185.0, 3264.0]
 MATERIAL_SEASON_2026 = [1397, 1297, 1309, 1260, 1360, 2361, 4653, 4342, 3587, 2457, 1508, 2760]
@@ -518,8 +521,8 @@ BRIDGE = {
 }
 NET_Q_CUM = [32, 80, 318, 342]
 VA_EMP_Q_CUM = [11.4, 27.4, 30.8, 21.1]
-HC_Q_CUM = [176.3, 179.3, 180.9, 181.7]
-REV_EMP_Q_CUM = [19.5, 39.3, 75.9, 95.4]
+HC_Q_CUM = [round(sum(HC_2027[: 3 * k]) / (3 * k), 1) for k in (1, 2, 3, 4)]  # the cumulative averages of the path
+REV_EMP_Q_CUM = [19.5, 39.3, 75.9, 95.4]  # the presentation (at 181.7); in the sheet: revenue / headcount
 INVEST_MONTH = [992.6667, 992.6667, 992.6667, 992.6667, 992.6666, 1242.6667, 992.6667, 992.6667, 992.6667, 992.6667, 992.6666, 1242.6667]
 
 
@@ -589,8 +592,8 @@ def build_assumptions(wb, fx_obj: Facts) -> Asm:
         ("profit_total", "Прибыль от реализации", None, "тыс. руб.", "Выручка − НДС − себестоимость"),
         ("net_total", "Чистая прибыль (цель)", 342, "тыс. руб.", "Презентация 02.12.2026, слайд 3"),
         ("wage_total", "Среднемесячная заработная плата (цель)", 3264.0, "руб.", "Презентация 02.12.2026; ТЗ п. 4.4"),
-        ("hc_total", "Среднесписочная численность (цель)", 181.7, "чел.", "Презентация 02.12.2026"),
-        ("rev_emp", "Выручка на 1 работающего (цель)", 95.4, "тыс. руб./чел.", "Презентация 02.12.2026"),
+        ("hc_total", "Среднесписочная численность (цель)", HC_TOTAL_2027, "чел.", "Указание заказчика (декабрь 2026): 172; в презентации 02.12.2026 — 181,7"),
+        ("rev_emp", "Выручка на 1 работающего (цель)", None, "тыс. руб./чел.", "Расчёт: выручка / численность (в презентации — 95,4 при 181,7)"),
         ("va_emp", "Добавленная стоимость на 1 работающего (цель)", 21.1, "тыс. руб./чел.", "Презентация 02.12.2026"),
         ("vp_comp", "Валовая продукция в сопоставимых ценах (форма сх)", 21242, "тыс. руб.", "Форма сх, лист ТЭП, 2027 план"),
         ("vp_comp_crop", "  в т.ч. растениеводство", 7772, "тыс. руб.", "Форма сх"),
@@ -606,6 +609,7 @@ def build_assumptions(wb, fx_obj: Facts) -> Asm:
         a.row[key] = r - 1
     ws[f"C{a.row['vat_total']}"] = f"={a.a('rev_total')}-{ref(CALC_REV, 'Y28')}/1000"
     ws[f"C{a.row['profit_total']}"] = f"={a.a('rev_total')}-{a.a('vat_total')}-{a.a('cost_total')}"
+    ws[f"C{a.row['rev_emp']}"] = f"={a.a('rev_total')}/{a.a('hc_total')}"
     r += 1
     for col, txt in zip("BCDEF", ("Целевые показатели нарастающим итогом", "январь-март", "январь-июнь", "январь-сентябрь", "январь-декабрь")):
         ws[f"{col}{r}"] = txt
@@ -622,6 +626,8 @@ def build_assumptions(wb, fx_obj: Facts) -> Asm:
             style_cell(ws, f"{col}{r}", "0.0", fill="FFFFF2CC")
         a.row[key] = r
         r += 1
+    for i, col in enumerate("CDEF"):  # the revenue per a worker follows the headcount: cumulative revenue / cumulative headcount
+        ws[f"{col}{a.row['rev_emp_q']}"] = f"=SUM({','.join(ref(CALC_REV, f'{c}29') for c in CALC_MONTH_COL[: 3 * (i + 1)])})/1000/{col}{a.row['hc_q']}"
     r += 1
 
     # ---- 2. prices and VAT

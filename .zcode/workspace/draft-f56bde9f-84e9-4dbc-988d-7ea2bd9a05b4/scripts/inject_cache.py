@@ -81,7 +81,8 @@ def main() -> None:
           f"saved {out}")
     # the result must open and carry the values
     wb = load_workbook(out, data_only=True)
-    print(f"opened {out.name}: {len(wb.sheetnames)} sheets; 7.5!U29 = {wb['ВЫРУЧКА ТОВАРН 7.5']['U29'].value}")
+    control = wb["ВЫРУЧКА ТОВАРН 7.5"]["U29"].value if "ВЫРУЧКА ТОВАРН 7.5" in wb.sheetnames else "—"
+    print(f"opened {out.name}: {len(wb.sheetnames)} sheets; 7.5!U29 = {control}")
 
 
 if __name__ == "__main__":

@@ -136,7 +136,7 @@ def build_plan_zp(wb, a, fx_obj):
             ws.cell(row=r0 + dr, column=ci)._style = copy(ws.cell(row=33 + dr, column=ci)._style)
         ws.row_dimensions[r0 + dr].height = ws.row_dimensions[33 + dr].height
     ws.merge_cells(f"A{r0 - 1}:Y{r0 - 1}")
-    ws[f"A{r0 - 1}"] = ('Ожидаемые показатели среднемесячной заработной платы по филиалу "Бубны" в 2027 году, '
+    ws[f"A{r0 - 1}"] = ('Показатели среднемесячной заработной платы по филиалу "Бубны" в 2027 году (план), '
                         'соотношение темпов роста выручки и заработной платы')
     rows27 = _payroll_block(ws, r0, lambda i: a.m("hc", i), lambda i: a.m("fund_all_m", i),
                             lambda i: a.m("contract_m", i), lambda i: f"={ref(REV75, f'{M75[i]}29')}", 2027)
@@ -144,8 +144,8 @@ def build_plan_zp(wb, a, fx_obj):
         ws.merge_cells(f"A{r0 + off}:B{r0 + off}")
         ws[f"A{r0 + off}"] = BLOCK_LABELS[off][0]
     p_hc, p_wage, p_fund, p_rev = rows26["hc"], rows26["wage"], rows26["fund"], rows26["rev"]
-    for i in range(12):
-        c = col_shift("C", i)
+    cols = [col_shift("C", i) for i in range(23)]  # the months and the cumulative columns C..Y, as in the block of 2026
+    for i, c in enumerate(cols):
         ws[f"{c}{r0 + 8}"] = f"=(({c}{rows27['rev']}/{c}{rows27['hc']})/({c}{p_rev}/{c}{p_hc}))/({c}{rows27['wage']}/{c}{p_wage})"
         ws[f"{c}{r0 + 10}"] = f"={c}{rows27['fund']}/{c}{p_fund}*100"
         ws[f"{c}{r0 + 11}"] = f"=ROUND(({c}{rows27['wage']}/{c}{p_wage}*100),1)"

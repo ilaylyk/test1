@@ -12,7 +12,7 @@ already exceeded (the amortization) — at the level of October.
 from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 
-from .cash import CASH_Y
+from .cash import CASH_M
 from .common import ASM, MONTHS_RU, new_sheet, q, ref, sign_block, style_cell
 from .core import fml, put
 from .misc import F49
@@ -79,8 +79,8 @@ def _write_actual(ws, r, values):
         fml(ws, f"{L(13 + j)}{r}", f"={L(3 + j)}{r}-{L(2 + j)}{r}" if j else f"=C{r}", f"M{FIRST}", NUM)
 
 
-def _articles(ws, example, cash_year_rows, a):
-    k = lambda key: f"={ref(CASH_Y, f'D{cash_year_rows[key]}')}/{ref(CASH_Y, f'C{cash_year_rows[key]}')}"
+def _articles(ws, example, cash_rows, a):
+    k = lambda key: f"={ref(CASH_M, f'X{cash_rows[key]}')}/{ref(CASH_M, f'C{cash_rows[key]}')}"  # the monthly budget: 2027 / 2026
     crops, anim = f"={ref(VP, 'K39')}/{ref(VP, 'I39')}", f"={ref(VP, 'K13')}/{ref(VP, 'I13')}"
     hc, herd = f"={ref(T13, 'E52')}/{ref(T13, 'D52')}", f"={ref(T13, 'E9')}/{ref(T13, 'D9')}"
     same = "На уровне оценки 2026 г."
@@ -247,7 +247,7 @@ class _Table:
         return r
 
 
-def build(wb, a, cash_year_rows, example):
+def build(wb, a, cash_rows, example):
     """The calculation sheet and the two tables; the rows for the justification and its registry. The monthly material costs of
     the assumptions (and through them of ТАБЛИЦА 13 and of the quarterly columns of the forms) follow the articles."""
     new_sheet(wb, CALCMZ, tab_color="FFED7D31", hidden=False)
@@ -268,7 +268,7 @@ def build(wb, a, cash_year_rows, example):
         ws.column_dimensions[L(13 + i)].width = 9
         ws.column_dimensions[L(30 + i)].width = 9
     ws.column_dimensions["AQ"].width = 60
-    _articles(ws, example, cash_year_rows, a)
+    _articles(ws, example, cash_rows, a)
     put(ws, "B24", "Другие элементы затрат на производство и реализацию (лист «ЗАТРАТЫ НА ПРО-ВО и РЕАЛИЗАЦИЮ» примера)", f"B{FIRST}").font = \
         Font(name="Times New Roman", size=11, bold=True)
     ws["B24"].alignment = Alignment(horizontal="left")

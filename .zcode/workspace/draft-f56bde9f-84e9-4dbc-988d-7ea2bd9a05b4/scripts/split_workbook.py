@@ -1,10 +1,11 @@
-"""Split the built model into the two deliverables.
+"""Split the built model into the deliverables.
 
 The main workbook keeps exactly the sheets of the source business plan (the same names, order and visibility): the formulas that
 referred to the calculation sheets get their recalculated values, the rows the builder added to the forms are hidden (the titles
-and the signature lines stay). The calculation workbook keeps the whole model with its calculation sheets visible.
+and the signature lines stay). The calculation workbook keeps the whole model with its calculation sheets visible. The optional
+third workbook is the calculation of the material costs by article alone: its references to the model become values.
 
-usage: python -I scripts/split_workbook.py <build.xlsx> <recalc.xlsx> <source.xlsx> <main.xlsx> <calc.xlsx>
+usage: python -I scripts/split_workbook.py <build.xlsx> <recalc.xlsx> <source.xlsx> <main.xlsx> <calc.xlsx> [<material costs.xlsx>]
 """
 import re
 import sys
@@ -73,6 +74,7 @@ def hide_added_rows(ws, src):
 
 def main() -> None:
     build, recalc, source, out_main, out_calc = sys.argv[1:6]
+    out_mz = sys.argv[6] if len(sys.argv) > 6 else None  # the material costs by article as a workbook of their own
     model, values, src = load_workbook(build), load_workbook(recalc, data_only=True), load_workbook(source)
     calc_sheets = [n for n in model.sheetnames if n not in src.sheetnames]
     pattern = references(calc_sheets)
@@ -112,6 +114,24 @@ def main() -> None:
     for name, rows in inside.items():
         print(f"    {name}: {rows}")
     print(f"saved {out_calc}: {len(calc.sheetnames)} sheets; the calculation sheets are visible: {calc_sheets}")
+    if out_mz:
+        mz_sheets = ("МАТЗАТРАТЫ на производство", "ЗАТРАТЫ НА ПРО-ВО и РЕАЛИЗАЦИЮ", "К_МЗ 2027")
+        lost_mz = []
+        mz = load_workbook(build)
+        mz._external_links = []  # the link of the approved sheets is not used here: without it Excel does not ask to update links
+        pattern = references([n for n in mz.sheetnames if n not in mz_sheets])  # the references to the model
+        for name in mz.sheetnames:
+            if name not in mz_sheets:
+                del mz[name]
+        mz._sheets = [mz[name] for name in mz_sheets]  # the tables first, the calculation behind them
+        for name in mz_sheets:
+            freeze(mz[name], values, pattern, lost_mz)
+        mz.active = 0
+        mz.save(out_mz)
+        left = sum(1 for name in mz_sheets for row in mz[name].iter_rows() for c in row
+                   if isinstance(c.value, str) and c.value.startswith("="))
+        print(f"saved {out_mz}: the material costs by article, {len(mz.sheetnames)} sheets; the references to the model are "
+              f"replaced by values; formulas inside the file: {left}; without a value: {len(lost_mz)}")
 
 
 if __name__ == "__main__":

@@ -44,9 +44,16 @@ class PureHelpers(unittest.TestCase):
         self.assertAlmostEqual(sum(sources.INVEST_MONTH), 12412.0, delta=0.001)
 
     def test_headcount_quarterly_averages(self):
+        """The average headcount of 2027 is the figure of the customer (172): the monthly path is the shape of the presentation of
+        02.12.2026 (181,7 on the average) scaled to it; the quarterly averages are the means of the months."""
+        self.assertEqual(sources.HC_TOTAL_2027, 172)
+        self.assertAlmostEqual(sum(sources.HC_2027) / 12, 172, delta=0.001)
         for qi, expected in enumerate(sources.HC_Q_CUM):
             months = sources.HC_2027[: 3 * (qi + 1)]
-            self.assertAlmostEqual(sum(months) / len(months), expected, delta=0.06)
+            self.assertEqual(round(sum(months) / len(months), 1), expected)
+        scale = 172 * 12 / sum(sources.HC_PATH)
+        for month, presentation in zip(sources.HC_2027[:-1], sources.HC_PATH[:-1]):  # the last month takes the rounding residue
+            self.assertAlmostEqual(month / presentation, scale, delta=0.001)
 
     def test_summary_layout_columns(self):
         self.assertEqual(len(summary.TM), 12)
@@ -86,12 +93,12 @@ class PureHelpers(unittest.TestCase):
         self.assertEqual(fmt(-0.001, "+#,##0.0;-#,##0.0;0.0"), "0,0")  # rounded to zero: without a sign
         self.assertEqual(fmt(-0.244, "+0.0%;-0.0%;0.0"), "-24,4%")  # a ratio, as in the {key%} placeholders
         self.assertEqual((fmt("х", num), fmt(None, num)), ("х", "х"))
-        data = {"revenue": (16387, 17332.1272), "hc": (154, 181.7)}
+        data = {"revenue": (16387, 17332.1272), "hc": (154, sources.HC_TOTAL_2027)}
         value = lambda name: data[name.split("@")[0]][0 if name.endswith("@0") else 1]
         self.assertEqual(justify.render_text("Численность {hc%} при выручке {revenue} тыс. руб. ({revenue%}).", value),
-                         "Численность +18,0 % при выручке 17\u00a0332,1 тыс. руб. (+5,8 %).")
+                         "Численность +11,7 % при выручке 17\u00a0332,1 тыс. руб. (+5,8 %).")
         self.assertEqual(justify.render_text("{revenue@0} → {revenue} ({revenueΔ})", value), "16\u00a0387,0 → 17\u00a0332,1 (+945,1)")
-        self.assertEqual(justify.render_text("{hc#} % к средней", value), "118,0 % к средней")
+        self.assertEqual(justify.render_text("{hc#} % к средней", value), "111,7 % к средней")
         with self.assertRaises(ValueError):
             justify.render_text("{hcΔ}", lambda name: "х")
         sheet = justify.Sheet.__new__(justify.Sheet)
@@ -114,8 +121,8 @@ class PureHelpers(unittest.TestCase):
         mz = {"col": "AL", "mz_rows": list(range(7, 21)), "zt_articles": list(range(8, 22)), "rest": 22,
               "zt_elements": {"labor": 24, "contrib": 26, "mz_depr": 28, "mz_insurance": 30, "mz_other_services": 31,
                               "mz_travel": 32, "mz_other": 33}}
-        sources = justify.growth_sources({}, {}, forms, mz)
-        self.assertEqual(len(sources), 22)
+        sources = justify.growth_sources({}, forms, mz)
+        self.assertEqual(len(sources), 21)
         for src in sources:
             self.assertTrue(set(src["map"]) <= set(src["rows"]), src["short"])
             self.assertTrue(set(src["diff"]) <= set(src["rows"]), src["short"])
@@ -125,7 +132,7 @@ class PureHelpers(unittest.TestCase):
         self.assertEqual(by_short["табл. 28"]["map"][6], "feed_milk")  # the feed units per a tonne of milk
         self.assertEqual(by_short["МАТЗАТРАТЫ"]["map"][7], "mz_feeds")  # the material costs by article, January–December
         self.assertEqual(by_short["ЗАТРАТЫ"]["map"][28], "mz_depr")
-        self.assertEqual(len(justify.growth_sources({}, {}, forms, None)), 20)  # without the example of the customer
+        self.assertEqual(len(justify.growth_sources({}, forms, None)), 19)  # without the example of the customer
         self.assertEqual(by_short["денеж. бюджет"]["map"], {})  # no cash rows: the monthly source is taken from the build registry
         self.assertIn((summary.S68, 49), [(summary.S68, r) for r in by_short["6.8"]["diff"]])  # profitability: p.p., not %
 
@@ -268,11 +275,13 @@ class EndToEnd(unittest.TestCase):
     @unittest.skipUnless(EXAMPLE.exists(), "the example of the customer is not available")
     def test_split_keeps_the_sheets_of_the_source_and_hides_the_appended_rows(self):
         """The main workbook: the sheets of the source (names, order, visibility), no references to the calculation sheets, the
-        service rows appended by the builder hidden, the titles and the signatures kept. The calculation workbook: the whole model."""
+        service rows appended by the builder hidden, the titles and the signatures kept. The calculation workbook: the whole model.
+        The third workbook: the material costs by article alone."""
+        import zipfile
         from bp import mz
-        main_path, calc_path = TMP / "main_split.xlsx", TMP / "calc_split.xlsx"
+        main_path, calc_path, mz_path = TMP / "main_split.xlsx", TMP / "calc_split.xlsx", TMP / "mz_split.xlsx"
         res = subprocess.run([PY, "-I", str(ROOT / "scripts" / "split_workbook.py"), str(self.build), str(self.build), str(SRC),
-                              str(main_path), str(calc_path)], capture_output=True)
+                              str(main_path), str(calc_path), str(mz_path)], capture_output=True)
         self.assertEqual(res.returncode, 0, res.stderr.decode("utf-8", "replace")[-1500:])
         src = load_workbook(SRC)
         main = load_workbook(main_path)
@@ -294,6 +303,49 @@ class EndToEnd(unittest.TestCase):
         calc = load_workbook(calc_path)
         self.assertEqual(len(calc.sheetnames), len(src.sheetnames) + len(calc_sheets))
         self.assertTrue(all(calc[n].sheet_state == "visible" for n in calc_sheets))
+        self.assertIn(mz.MZ, calc.sheetnames)  # the tables stay in the calculation workbook too
+        # the material costs by article as a workbook of their own: three sheets, no references to the model, values instead
+        mz_wb = load_workbook(mz_path)
+        mz_sheets = (mz.MZ, mz.ZATR, mz.CALCMZ)
+        self.assertEqual(mz_wb.sheetnames, list(mz_sheets))
+        model = split_workbook.references([n for n in calc.sheetnames if n not in mz_sheets])
+        formulas = [c.value for ws in mz_wb.worksheets for row in ws.iter_rows() for c in row
+                    if isinstance(c.value, str) and c.value.startswith("=")]
+        self.assertGreater(len(formulas), 1000)  # the calculation inside the file stays live
+        self.assertEqual([f for f in formulas if model.search(f)], [])
+        self.assertEqual([f for f in formulas if "[" in f], [])  # and does not go to other workbooks
+        with zipfile.ZipFile(mz_path) as z:
+            self.assertEqual([n for n in z.namelist() if "externalLink" in n], [])
+
+    def test_balance_keeps_the_layout_of_the_source(self):
+        """«Баланс» is the sheet of the source file as it is: the rows 6–60 and the columns D–H in their places, the styles, the
+        merged cells and the page setup untouched (no fill of the builder, no new rows). D = the estimate of 2026, E–H = the plan
+        of 2027; the money of УП «МИНГАЗ» covers the deficit of the operating flow, so the balance is zero at the end of a period."""
+        from bp import cash
+        bal, purch, cash_rows = self.registry["balance"], self.registry["purch"], self.registry["cash_rows"]
+        src, wb = load_workbook(SRC)["Баланс"], load_workbook(self.build)["Баланс"]
+        self.assertEqual((wb["D5"].value, wb["E5"].value), (2026, 2027))
+        self.assertEqual(wb["B2"].value, "Баланс расходов и доходов на 2027 год")
+        self.assertEqual([wb.cell(r, c).value for r in range(4, 61) for c in (1, 2, 3)],
+                         [src.cell(r, c).value for r in range(4, 61) for c in (1, 2, 3)])  # the numbers, the names and the units
+        self.assertEqual((wb.max_row, wb.max_column), (src.max_row, src.max_column))
+        self.assertEqual({str(x) for x in wb.merged_cells.ranges}, {str(x) for x in src.merged_cells.ranges})
+        self.assertEqual((wb.page_setup.orientation, wb.print_area), (src.page_setup.orientation, src.print_area))
+        look = lambda ws: [[repr(getattr(ws.cell(r, c), attr)) for attr in ("font", "fill", "border", "alignment", "number_format")]
+                           for r in range(1, src.max_row + 1) for c in range(1, 14)]
+        self.assertEqual(look(wb), look(src))
+        self.assertEqual((bal["income"], bal["crops"], bal["liv"], bal["mingaz_in"], bal["subsidy"], bal["expense"],
+                          bal["mingaz_out"], bal["net"], bal["feed"], bal["other"]), (6, 7, 27, 34, 35, 39, 58, 59, 41, 57))
+        m, p, z26 = q(cash.CASH_M), q(cash.PURCH), q(cash.CASH_26)
+        self.assertEqual(wb["E59"].value, "=E6-E39")
+        self.assertEqual(wb["E39"].value, "=SUM(E40:E58)")
+        self.assertTrue(wb["E34"].value.startswith(f"=MAX(0,-MIN({m}!"))  # the deepest deficit of the months of the year
+        self.assertEqual(wb["E58"].value, f"=E34-MAX(0,-{m}!U{cash_rows['net_c']})")  # the return: what is not needed at the end
+        self.assertEqual(wb["E41"].value, f"={p}!G{purch['articles']['feed']}/1000")  # the feed: the items of the purchases plan
+        self.assertEqual(wb["D41"].value, f"={z26}!D55")  # the estimate of 2026: the article of the budget of 2026
+        self.assertEqual(wb["E40"].value, f"={m}!X{cash_rows['payroll']}")
+        self.assertEqual(wb["E29"].value, f"={q(cash.REV75)}!U19")  # the milk: 7.5
+        self.assertEqual(wb["F46"].value, f"={m}!F{cash_rows['fuel']}")
 
     def test_cash_budget_and_cost_forms_bind_to_the_core_forms(self):
         """The cash budget reads 7.5, ПРИБЫЛЬ 54 and the purchases plan; cumulative rows sum the month columns only;
