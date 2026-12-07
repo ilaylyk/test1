@@ -45,6 +45,7 @@ BALANCE_ARTICLES = {  # the expense articles of the source «Баланс»: key
 }
 SERVICE_ARTICLES = {"zoo": ("feed", "spares", "inventory"), "vet": ("vet",), "agro": ("fert", "prot", "seeds"),
                     "eng": ("workwear", "stationery", "other"), "canteen": ()}  # the articles of the 2026 budget of every line
+ARTICLE_SERVICE = {key: srv for srv, keys in SERVICE_ARTICLES.items() for key in keys}  # the service an article of the budget belongs to
 FEED_ITEMS = ("Шрот", "Меласса", "Жом", "МЕЛ МОЛОТЫЙ", "Соль", "Кормовые добавки", "Минерально-витаминные добавки", "Консерванты",
               "Сода")
 FERTILIZERS = ("Карбамид", "Калий хлористый", "КАС", "Сульфат амония", "Суперфосфат")
@@ -361,8 +362,9 @@ def _title(ws, text, note, top, label="Вид доходов и расходов
 
 
 NOTE_2026 = ("тыс. руб., суммы к оплате с НДС; поступления и платежи — в месяце начисления (изменение дебиторской и кредиторской "
-             "задолженности не учитывается). Графа «2026 г.»: доходы, оплата труда и господдержка — оценка; закупки — по статьям "
-             "бюджета 2026 г., топливо, энергия и услуги — план 2026 г. (оценка исполнения в разрезе статей отсутствует).")
+             "задолженности не учитывается). Графа «2026 г.»: доходы, оплата труда и господдержка — оценка; закупки — план закупок "
+             "2026 г. по службам (лист «ПЛАН ЗАКУПОК 2027 к 2026»); топливо, энергия и услуги — план 2026 г. (оценка исполнения в "
+             "разрезе статей отсутствует).")
 TOP = ("2026 г. (оценка)", "2027 г. (план)", "2027 к 2026, %", "1 квартал", "январь", "февраль", "март", "2 квартал", "апрель", "май",
        "июнь", "3 квартал", "июль", "август", "сентябрь", "4 квартал", "октябрь", "ноябрь", "декабрь", "январь–июнь",
        "январь–сентябрь", "январь–декабрь")  # columns C..X of the monthly layout
@@ -375,10 +377,11 @@ def build_cash_monthly(wb, a, purch):
     m = Monthly(ws)
     pm = [get_column_letter(P_M0 + i) for i in range(12)]  # month columns of the purchases helper
     pcol = lambda key, i: f"={ref(PURCH, f'{pm[i]}{purch['rows'][key]}')}"
-    z26 = q(CASH_26)
-    # 2026: the lines of the branch budget (plan; there is no estimate by article or by line)
+    z26, cmp = q(CASH_26), q(ZAK_CMP)
+    # 2026: the lines of the branch budget (plan; there is no estimate by article or by line); the purchases — the plan of
+    # purchases of 2026 by service, the approved comparison «ПЛАН ЗАКУПОК 2027 к 2026» (it is in roubles)
     b26 = lambda row: f"{z26}!D{row}"
-    arts = lambda keys: "=" + "+".join(b26(BALANCE_ARTICLES[k][1]) for k in keys) if keys else 0
+    base26 = lambda key: "=(" + "+".join(f"{cmp}!{cell}" for cell in SERVICES[key][1]) + ")/1000" if SERVICES[key][1] else 0
     zero = lambda i: 0
     # ---------------------------------------------------------------- incomes
     m.head("ДОХОДЫ")
@@ -406,9 +409,10 @@ def build_cash_monthly(wb, a, purch):
     m.flow("payroll", "Оплата труда с отчислениями на социальные нужды", "тыс. руб.",
            lambda i: f"={a.m('fund_all_m', i)}+{a.m('contrib_m2', i)}", f"={ref(T13, 'D81')}+{ref(T13, 'D82')}")
     m.flow("purch", "Закупки товарно-материальных ценностей по плану закупок", "тыс. руб.",
-           lambda i: "=" + "+".join(pcol(k, i)[1:] for k in OPERATING), arts(BALANCE_ARTICLES), bold=True, total=True)
+           lambda i: "=" + "+".join(pcol(k, i)[1:] for k in OPERATING), None, bold=True, total=True)
     for key in OPERATING:
-        m.flow("p_" + key, "в т.ч. " + SERVICES[key][0], "тыс. руб.", lambda i, key=key: pcol(key, i), arts(SERVICE_ARTICLES[key]), indent=2)
+        m.flow("p_" + key, "в т.ч. " + SERVICES[key][0], "тыс. руб.", lambda i, key=key: pcol(key, i), base26(key), indent=2)
+    fml(ws, f"C{m.rows['purch']}", "=" + "+".join(f"C{m.rows['p_' + k]}" for k in OPERATING), fmt=NUM)
     m.flow("p_inv", "справочно: приобретение оборудования (инвестиционная деятельность)", "тыс. руб.",
            lambda i: pcol("eng_inv", i), "х", indent=2)
     fuel, el, works, l24 = ref(MTZ12, "J15"), ref(MTZ12, "J13"), ref(MTZ12, "J20"), q(MTZ24)
@@ -471,14 +475,16 @@ def build_balance(wb, rows, purch):
     """«Баланс» in the layout of the source file: its rows 6–60 and columns D–H keep their places and their look (no restyling,
     no new rows). D = 2026 (estimate), E = 2027 (plan), F–H = January–March, January–June, January–September.
     The sources: 7.5 (the revenue by product), the monthly budget (the lines of money), the purchases helper (the items by the
-    expense article), the budget of 2026 (the articles of the last year). The money of УП «МИНГАЗ» (rows 34 and 58) covers the
-    deficit of the operating flow, so the balance of row 59 is zero at the end of every period. Returns the rows of the sheet."""
-    ws, m, z26, p = wb[CASH_Y], q(CASH_M), q(CASH_26), q(PURCH)
+    expense article), the budget of 2026 (the articles of the last year — the purchases by service brought to the totals of the
+    approved plan of purchases of 2026, the sheet «ПЛАН ЗАКУПОК 2027 к 2026»). The money of УП «МИНГАЗ» (rows 34 and 58) covers
+    the deficit of the operating flow, so the balance of row 59 is zero at the end of every period. Returns the rows of the sheet."""
+    ws, m, z26, cmp, p = wb[CASH_Y], q(CASH_M), q(CASH_26), q(ZAK_CMP), q(PURCH)
     ws["B2"] = "Баланс расходов и доходов на 2027 год"
     ws["D5"], ws["E5"] = 2026, 2027
     clear_block(ws, 6, "D", 60, "H")  # the draft: the references to the cells that do not exist any more
     r75, f11, f23 = q(REV75), q(T11), q(T23)
     month = lambda c, row: f"{m}!{c}{row}"  # a cell of the monthly budget
+    b26 = lambda row: f"{z26}!D{row}"  # a line of the 2026 budget
     out = {"income": 6, "crops": 7, "liv": 27, "loans": 33, "mingaz_in": 34, "subsidy": 35, "other_inc": 38, "payroll": 40,
            "fuel": 46, "energy": 47, "services": 53, "expense": 39, "mingaz_out": 58, "net": 59}
 
@@ -498,8 +504,15 @@ def build_balance(wb, rows, purch):
         cells = lambda n: ",".join(f"{r75}!{c}{row}" for c in HID75[:n])
         line(r, "х", f"={r75}!G{row}", f"=SUM({cells(3)})", f"=SUM({cells(6)})", f"=SUM({cells(9)})")
 
-    def article(r, key, extra=()):  # an expense article: the 2026 budget and the items of the purchases plan
-        a, ex = purch["articles"][key], [f"={z26}!D{BALANCE_ARTICLES[key][1]}"]
+    def base26_article(key):  # 2026: the article keeps its share inside its service of the 2026 budget; the services take the
+        srv = ARTICLE_SERVICE[key]  # totals of the approved plan of purchases of 2026 (the comparison sheet is in roubles)
+        plan = "+".join(f"{cmp}!{cell}" for cell in SERVICES[srv][1])
+        budget = "+".join(b26(BALANCE_ARTICLES[k][1]) for k in SERVICE_ARTICLES[srv])
+        base = f"={b26(BALANCE_ARTICLES[key][1])}*({plan})/1000/({budget})"  # the budget is in thousands, the plan in roubles
+        return f"={base[1:]}+{cmp}!{SERVICES['canteen'][1][0]}/1000" if key == "other" else base  # the canteen has no line of its own
+
+    def article(r, key, extra=()):  # an expense article: the purchases of 2026 and the items of the purchases plan of 2027
+        a, ex = purch["articles"][key], [base26_article(key)]
         first, h = get_column_letter(P_M0), get_column_letter(P_M0 + 11)
         ex += [f"={p}!G{a}/1000", f"=SUM({p}!{first}{a}:{get_column_letter(P_M0 + 2)}{a})", f"=SUM({p}!{first}{a}:{get_column_letter(P_M0 + 5)}{a})",
                f"=SUM({p}!{first}{a}:{get_column_letter(P_M0 + 8)}{a})"]

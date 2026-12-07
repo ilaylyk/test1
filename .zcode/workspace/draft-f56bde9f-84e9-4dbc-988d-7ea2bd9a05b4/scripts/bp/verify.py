@@ -29,6 +29,7 @@ MTZ12, MTZ24 = "РАСЧЕТ МТЗ + ДОРАБОТКА 12", "РАСЧЕТ МТ
 C25, W26 = "СЕБЕСТОИМОСТЬ ЖИВОТНОВОДСТВА 25", "ЖИВОЙ ВЕС 26"
 T28, T29 = "ТАБЛИЦА 28", "ТАБЛИЦА 29"
 CASH_M, CASH_Y, CASH_26, PURCH = "баланс доходов и расходов помес", "Баланс", "баланс д и р помес 2026", "К_ЗАКУПКИ 2027"
+ZAK_CMP = "ПЛАН ЗАКУПОК 2027 к 2026"  # the approved comparison: the plan of purchases of 2026 by service (the base of the purchases)
 F51, F52, F53, F55, F47, F48, F49, ZP, TRUD, DBST = ("51 (затрт)", "52 (ДС)", "53 (амортиз)", "55 (налоги)", "табл 47 техн", "48 (оборуд)",
                                                      "49 (рем техн)", "Зар плата", "ТРУД 37", "ДБ-ст")
 BUILT = (REV75, COST74, FIN76, PLAN77, ASM, FACT, "ВЫРУЧКА 2027", "СЕБЕСТОИМОСТЬ 2027", "ПРИБЫЛЬ ОТ РЕАЛИЗАЦИИ 2027",
@@ -351,6 +352,11 @@ def main() -> None:
           + v(CASH_Y, f"E{bl['other']}") - x("smeta") - x("lease"), x("purch"), 0.05)
     check("Баланс: доходы 2026 = помесячный лист + средства УП", v(CASH_Y, "D6"), v(CASH_M, f"C{cr['income']}") + v(CASH_Y, f"D{bl['mingaz_in']}"), 0.01)
     check("Баланс: расходы 2026 = помесячный лист", v(CASH_Y, f"D{bl['expense']}"), v(CASH_M, f"C{cr['expense']}"), 0.01)
+    plan26 = v(ZAK_CMP, "B14") / 1000  # the purchases of 2026: the approved plan, 10 712.7 thousand roubles
+    check("Закупки 2026 (помесячный лист) = план закупок 2026 (лист «ПЛАН ЗАКУПОК 2027 к 2026»)", v(CASH_M, f"C{cr['purch']}"),
+          plan26, 0.05)
+    check("Баланс: статьи закупок 2026 = план закупок 2026", sum(v(CASH_Y, f"D{bl[k]}") for k in purchase_keys)
+          + v(CASH_Y, f"D{bl['other']}") - v(CASH_M, f"C{cr['smeta']}") - v(CASH_M, f"C{cr['lease']}"), plan26, 0.05)
     check("Баланс: растениеводство 2027 (по культурам) = 7.5", v(CASH_Y, f"E{bl['crops']}"), v(REV75, "U7"), 0.05)
     check("Баланс: растениеводство 2026 (по культурам) = 7.5", v(CASH_Y, f"D{bl['crops']}"), v(REV75, "F7"), 0.6)
     show("Баланс: средства УП «МИНГАЗ», полученные за 2027 г. (доход)", v(CASH_Y, f"E{bl['mingaz_in']}"))

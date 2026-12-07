@@ -357,7 +357,13 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue(wb["E34"].value.startswith(f"=MAX(0,-MIN({m}!"))  # the deepest deficit of the months of the year
         self.assertEqual(wb["E58"].value, f"=E34-MAX(0,-{m}!U{cash_rows['net_c']})")  # the return: what is not needed at the end
         self.assertEqual(wb["E41"].value, f"={p}!G{purch['articles']['feed']}/1000")  # the feed: the items of the purchases plan
-        self.assertEqual(wb["D41"].value, f"={z26}!D55")  # the estimate of 2026: the article of the budget of 2026
+        cmp = q(cash.ZAK_CMP)
+        # the purchases of 2026: the approved plan by service (in roubles); an article keeps its share inside its service of
+        # the budget of 2026 (in thousands)
+        self.assertEqual(wb["D41"].value, f"={z26}!D55*({cmp}!B5)/1000/({z26}!D55+{z26}!D63+{z26}!D64)")
+        self.assertTrue(wb["D57"].value.startswith(f"={z26}!D71*({cmp}!B6+{cmp}!B9+{cmp}!B10+{cmp}!B11+{cmp}!B13)/1000/({z26}!D65+{z26}!D66+{z26}!D71)"
+                                                   f"+{cmp}!B12/1000+"))  # «прочие»: the purchases, the canteen, the estimate consumption
+        self.assertEqual(wb["D40"].value, f"={m}!C{cash_rows['payroll']}")  # the payroll of 2026: the line of the monthly budget
         self.assertEqual(wb["E40"].value, f"={m}!X{cash_rows['payroll']}")
         self.assertEqual(wb["E29"].value, f"={q(cash.REV75)}!U19")  # the milk: 7.5
         self.assertEqual(wb["F46"].value, f"={m}!F{cash_rows['fuel']}")
@@ -380,6 +386,8 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue(ws[f"G{rows['subsidy']}"].value.endswith("/3"))
         self.assertIn(q(cash.T13), ws[f"C{rows['payroll']}"].value)
         self.assertIn(q(cash.PURCH), ws[f"G{rows['purch']}"].value)
+        self.assertIn(f"{q(cash.ZAK_CMP)}!B5", ws[f"C{rows['p_zoo']}"].value)  # 2026: the approved plan of purchases by service
+        self.assertEqual(ws[f"C{rows['purch']}"].value, "=" + "+".join(f"C{rows['p_' + k]}" for k in cash.OPERATING))
         self.assertIn(q(sources.ASM), ws[f"D{rows['cash0']}"].value)
         helper = wb[cash.PURCH]
         first, last, key_col = purch["first"], purch["last"], get_column_letter(cash.P_KEY)
