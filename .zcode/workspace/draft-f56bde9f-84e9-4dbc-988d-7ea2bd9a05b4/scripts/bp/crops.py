@@ -221,7 +221,7 @@ K_SUMS = {9: (10, 15), 10: (11, 12, 13, 14), 15: (16, 17, 18, 19, 20), 23: (24, 
           36: (37, 38, 39, 40), 43: (9, 21, 22, 23, 26, 27, 35, 34), 44: (45, 46), 55: (43, 44, 54)}
 
 
-def build_13(wb):
+def build_13(wb, a):
     """ПРОИЗВОДСТВО И СБСТ РАСТЕН. 13: technological cost of the draft (relinked), completed material costs, guards and a check against 7.4."""
     ws = wb[T13C]
     num, dec = "#,##0", "0.0"
@@ -290,6 +290,10 @@ def build_13(wb):
     for r, vr in VP_PRICE.items():
         ws[f"AF{r}"] = f"={ref(VP, f'B{vr}')}"
         ws[f"AF{r}"].number_format = "0.00"
+    # the gross output of a crop of 2027: the quantity x the comparable price x the index of the industry (the same as on ВП2026)
+    for r in range(9, 56):
+        if ws[f"I{r}"].value == f"=ROUND(H{r}*AF{r}/1000,1)":
+            ws[f"I{r}"] = f"=ROUND(H{r}*AF{r}*{a.a('vp_idx_crop')}/1000,1)"
     clear_block(ws, 9, "AI", 10, "AR")  # typed 2026 helper block
     clear_block(ws, 42, "AI", 42, "AJ")
     # reconciliation of the bottom-up costs with the top-down material costs (rows 62-64 of the draft)
@@ -304,8 +308,8 @@ def build_13(wb):
     _label(ws, "C58", "Ведущий экономист", "C57")
     ws["G58"] = "А.С. Подберезский"
     ws["G58"].font = Font(name="Times New Roman", size=11)
-    # check block: unit cost of the sold production (calculator 7.4) against the technological cost of table 13
-    _label(ws, "C83", "Сверка себестоимости единицы реализованной продукции с калькулятором (табл. 7.4)", "C57", bold=True)
+    # check block: unit cost of the sold production (table 7.4) against the technological cost of table 13
+    _label(ws, "C83", "Сверка себестоимости единицы реализованной продукции с таблицей 7.4", "C57", bold=True)
     for col, text in zip("CDEFGHIJ", ("Культура", "Реализация, т (7.5)", "Себестоимость 1 т по 7.4, руб.", "Себестоимость 1 т по табл. 13, руб.",
                                        "Отклонение, %", "Себестоимость по 7.4, тыс. руб.", "По табл. 13 на объём реализации, тыс. руб.",
                                        "Отклонение, тыс. руб.")):
@@ -326,8 +330,8 @@ def build_13(wb):
     for col in "HIJ":
         fml(ws, f"{col}89", f"=SUM({col}85:{col}88)", "H85", "0.0")
         style_cell(ws, f"{col}89", "0.0", bold=True)
-    _label(ws, "C91", "Калькулятор (7.4) относит затраты филиала на реализованную продукцию по ценам и себестоимости калькулятора; "
-                      "табл. 13 — технологические затраты по культурам. Расхождения показаны в пояснительной записке.", None, italic=True, size=9)
+    _label(ws, "C91", "Таблицы 7.4 и 7.5 оценивают реализованную продукцию по плану себестоимости и реализации; табл. 13 — "
+                      "технологические затраты по культурам. Расхождения показаны в пояснительной записке.", None, italic=True, size=9)
     for col in "DEFGHIJ":
         if not ws.column_dimensions[col].width or ws.column_dimensions[col].width < 11:
             ws.column_dimensions[col].width = 11
@@ -342,8 +346,8 @@ def build_vsp(wb):
     ws.sheet_state = "visible"
     ws["A1"] = "ВСПОМОГАТЕЛЬНЫЙ РАСЧЁТ МАТЕРИАЛЬНЫХ ЗАТРАТ РАСТЕНИЕВОДСТВА ПО ТЕХНОЛОГИЯМ на 2027 год"
     ws["A1"].font = Font(name="Times New Roman", size=12, bold=True)
-    ws["A2"] = ("Источники: площади и урожайность — РАСТЕНИЕВОДСТВО 4 (утверждённая производственная часть); нормы расхода и цены "
-                "семян, средств защиты растений и ГСМ — технологические карты филиала (проект файла).")
+    ws["A2"] = ("Источники: площади и урожайность — РАСТЕНИЕВОДСТВО 4 (производственная программа); нормы расхода и цены "
+                "семян, средств защиты растений и ГСМ — технологические карты филиала.")
     ws["A2"].font = Font(name="Times New Roman", size=9, italic=True)
     for addr, f in (("D19", f"={ref(R4, 'J18')}"), ("D13", f"={ref(R4, 'J11')}"), ("D35", "=D36+D41"), ("D8", "=D9+SUM(D15:D20)"), ("D9", "=SUM(D10:D13)"),
                     ("D27", "=D28+D30+D31+D32+D33+D34"), ("D55", "=D8+D21+D22+D23+D27+D35+D50+D51+D52+D53+D54")):
@@ -384,13 +388,18 @@ def build_nzp(wb):
 
 
 def fix_vp_nzp(wb):
-    """ВП2026: change of the work in progress = closing area (НЗП 16) less the area sown in the previous autumn."""
+    """ВП2026: change of the work in progress = closing area (НЗП 16) less the area of the previous autumn; the spring barley and
+    the grain legumes (lupine) of the production plan are added to the plan of 2027."""
     ws = wb[VP]
     ws["J36"] = f"={ref(NZP, 'C6')}-{ref(R4, 'H7')}"
     ws["J37"] = f"={ref(NZP, 'C12')}-{ref(R4, 'H23')}"
-    ws["J38"] = f"={ref(NZP, 'C15')}-H38"
-    # spring barley and grain legumes (lupine) of the approved production plan were missing in the draft
-    ws["H18"], ws["J17"], ws["J18"] = f"={ref(R4, 'G18')}", f"={ref(R4, 'N11')}", f"={ref(R4, 'N18')}"
+    # the autumn ploughing: the estimate of 2026 of the expected gross output is the change of the year (−122 ha), not the
+    # closing area; the closing area of 2026 stays that of the draft of the BP file
+    ws["J38"] = f"={ref(NZP, 'C15')}-{ZJAB_2026}"
+    ws["J17"], ws["J18"] = f"={ref(R4, 'N11')}", f"={ref(R4, 'N18')}"
+
+
+ZJAB_2026 = 387  # the area of the autumn ploughing at the end of 2026, ha (the draft of the BP file: the column of 2026 of ВП2026)
 
 
 # ----------------------------------------------------------------------------------------------

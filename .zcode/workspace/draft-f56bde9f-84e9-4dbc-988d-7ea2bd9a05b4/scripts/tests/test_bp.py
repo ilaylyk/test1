@@ -20,7 +20,8 @@ from bp.common import q, ref  # noqa: E402
 import split_workbook  # noqa: E402
 
 SRC = ROOT / "inputs" / "bp2027.xlsx"
-CALC = ROOT / "inputs" / "calc.xlsx"
+CALC = ROOT / "inputs" / "calc4" / "calc_v2.xlsx"  # the calculator of the branch of 08.12.2026
+VP_SRC = ROOT / "inputs" / "dop" / "vp2026.xlsx"  # the expected gross output of 2026 of the branch
 EXAMPLE = ROOT / "inputs" / "dop" / "mz_analiz.xlsx"  # the example of the customer: the material costs by article
 TMP = ROOT / "work" / "test"
 PY = sys.executable
@@ -44,8 +45,8 @@ class PureHelpers(unittest.TestCase):
         self.assertAlmostEqual(sum(sources.INVEST_MONTH), 12412.0, delta=0.001)
 
     def test_headcount_quarterly_averages(self):
-        """The average headcount of 2027 is the figure of the customer (172): the monthly path is the shape of the presentation of
-        02.12.2026 (181,7 on the average) scaled to it; the quarterly averages are the means of the months."""
+        """The average headcount of 2027 is the figure of the form (172): the monthly path is the shape of the previous path
+        (181,7 on the average) scaled to it; the quarterly averages are the means of the months."""
         self.assertEqual(sources.HC_TOTAL_2027, 172)
         self.assertAlmostEqual(sum(sources.HC_2027) / 12, 172, delta=0.001)
         for qi, expected in enumerate(sources.HC_Q_CUM):
@@ -152,7 +153,7 @@ class PureHelpers(unittest.TestCase):
         self.assertIn((summary.S68, 49), [(summary.S68, r) for r in by_short["6.8"]["diff"]])  # profitability: p.p., not %
 
 
-@unittest.skipUnless(SRC.exists() and CALC.exists(), "source files are not available")
+@unittest.skipUnless(SRC.exists() and CALC.exists() and VP_SRC.exists(), "source files are not available")
 class EndToEnd(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -198,6 +199,78 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(ws["AB6"].value, "дек")
         self.assertEqual(ws["AC6"].value, "январь-декабрь")
 
+    def test_summary_forms_follow_the_form(self):
+        """The production indicators of the summary forms 6.8 / ТАБЛИЦА 13 are the figures of the form (надой, удой, привес, продажа
+        молока, кукуруза на силос, кормовые единицы); the quarters and the months keep the pattern of the programme sheets."""
+        from bp import summary
+        asm, wb = self.registry["asm"], load_workbook(self.build)
+        s68, t13 = wb[summary.S68], wb[summary.T13]
+        for r68, key in ((8, "milk_total"), (9, "milk_yield"), (13, "adg"), (14, "milk_sold"), (24, "corn_silage"), (35, "feed_total"),
+                         (36, "feed_head")):
+            row = asm["form_" + key]
+            self.assertEqual((s68[f"D{r68}"].value, s68[f"E{r68}"].value),
+                             (f"={ref(sources.ASM, f'$C${row}')}", f"={ref(sources.ASM, f'$D${row}')}"), key)
+        self.assertEqual(s68["F8"].value, f"=ROUND($E8*N({ref(summary.M19, 'K11')})/N({ref(summary.M19, 'K26')}),1)")
+        self.assertEqual(s68["I8"].value, "=E8")
+        self.assertEqual(s68["G36"].value, "=ROUND($E$36*G35/$E$35,1)")
+        self.assertEqual(t13["G12"].value, f"=$E12*N({ref(summary.M19, 'K8')})/N({ref(summary.M19, '$K$26')})")
+        self.assertEqual(t13["I12"].value, "=G12+H12")  # the cumulative columns still sum the months
+        self.assertEqual(t13["I18"].value, f"=$E18*N({ref(summary.P18, 'Y283')})/N({ref(summary.P18, '$Y$298')})")
+        for r in summary.NO_PLAN_ROWS:
+            self.assertEqual(wb[summary.VP][f"L{r}"].value, "х")
+
+    def test_gross_output_takes_the_estimate_of_2026_from_the_branch_file(self):
+        """ВП2026: the comparable prices and the quantities of the estimate of 2026 are those of the expected gross output of the
+        branch; the plan by product = the quantity of the programme x the price x the index of the industry."""
+        from bp import summary
+        asm, wb = self.registry["asm"], load_workbook(self.build)
+        src, vp = load_workbook(VP_SRC, data_only=True)[summary.VP_SRC_SHEET], wb[summary.VP]
+        for r in range(14, 39):
+            if r in (19, 34):
+                continue  # soya stands in two rows of the file: the estimate of 2026 is summed up in the first one
+            self.assertEqual(vp[f"B{r}"].value, src[f"B{r}"].value, f"B{r}")
+            self.assertEqual(vp[f"I{r}"].value, f"=H{r}*B{r}/1000")
+            self.assertEqual(vp[f"H{r}"].value, src[f"J{r}"].value if isinstance(src[f"J{r}"].value, (int, float)) else 0, f"H{r}")
+        self.assertEqual((vp["H19"].value, vp["H34"].value), (src["J19"].value + src["J34"].value, 0))
+        self.assertEqual(vp["B9"].value, 1232.62)
+        self.assertEqual((vp["H9"].value, vp["I9"].value), (8883.5, "=H9*B9/1000"))
+        self.assertEqual(vp["J9"].value, f"={ref(summary.S68, 'E8')}")  # the milk of the plan: the gross yield of the form
+        self.assertEqual(vp["K9"].value, f"=J9*B9*{ref(sources.ASM, f'$C${asm['vp_idx_liv']}')}/1000")
+        self.assertEqual(vp["K15"].value, f"=J15*B15*{ref(sources.ASM, f'$C${asm['vp_idx_crop']}')}/1000")
+        self.assertEqual(vp["L40"].value, '=IF(OR(N(I40)<=0,N(K40)<=0),"х",ROUND(K40/I40*100,1))')
+        self.assertEqual(vp["A12"].value, "Прочая продукция (1,6%)")
+        asm_ws = wb[sources.ASM]
+        self.assertIn(f"{q(summary.VP)}!$J$14:$J$38,{q(summary.VP)}!$B$14:$B$38", asm_ws[f"C{asm['vp_idx_crop']}"].value)
+        self.assertIn(f"{q(summary.VP)}!$J$9:$J$10,{q(summary.VP)}!$B$9:$B$10", asm_ws[f"C{asm['vp_idx_liv']}"].value)
+
+    def test_facts_give_the_profit_by_industry_of_the_form(self):
+        """The estimate of 2026 by product: the profit of crop growing (187) and of livestock (159) is that of the form; the costs
+        of milk and cattle keep the proportion of the branch estimate (one factor), the other sales take the remainder."""
+        fx, ws = self.registry["facts"], load_workbook(self.build)[sources.FACT]
+        bp, k = fx["by_product"], fx["row"]["cost_factor"]
+        milk, meat, works = bp["milk"]["row"], bp["meat"]["row"], bp["works"]["row"]
+        self.assertEqual((ws[f"C{fx['row']['profit_crop']}"].value, ws[f"C{fx['row']['profit_liv']}"].value), (187.0, 159.0))
+        self.assertEqual(ws[f"C{k}"].value, f"=(F{milk}+F{meat}-$C${fx['row']['profit_liv']})/(B{milk}*0.9306+B{meat}*7.8)")
+        self.assertEqual(ws[f"G{milk}"].value, f"=ROUND(B{milk}*0.9306*$C${k},1)")
+        self.assertEqual(ws[f"G{meat}"].value, f"=ROUND(B{meat}*7.8*$C${k},1)")
+        self.assertIn(f"$C${fx['row']['profit']}-$C${fx['row']['profit_crop']}-$C${fx['row']['profit_liv']}", ws[f"D{works}"].value)
+        self.assertEqual(ws[f"D{bp['control_industry']['row']}"].value, f"=H{bp['crops']['row']}-$C${fx['row']['profit_crop']}")
+
+    def test_payroll_plan_keeps_the_estimate_of_2026_and_the_plan_of_2027_only(self):
+        """«ПЛАН ПО ЗП» holds two blocks — the estimate of 2026 at the top of the sheet and the plan of 2027 with the growth lines
+        to it; the blocks of 2023 and 2025 of the source file are gone."""
+        from bp import labor
+        zp, wb = self.registry["zp"], load_workbook(self.build)
+        ws = wb[labor.PZP]
+        self.assertEqual((zp["y2026"]["hc"], zp["y2027"]["hc"]), (labor.PZP_26 + 1, labor.PZP_27 + 1))
+        self.assertIn("2026 году (оценка)", ws["A2"].value)
+        self.assertIn("2027 году (план)", ws[f"A{labor.PZP_27 - 1}"].value)
+        years = [ws[f"A{r}"].value for r in range(1, 40)]
+        self.assertEqual([y for y in years if y in (2023, 2024, 2025)], [])
+        self.assertTrue(all(c.value is None for r in range(labor.PZP_27 + 22, 80) for c in ws[r]))  # nothing below the signatures
+        self.assertTrue(ws.print_area.startswith(f"{q(labor.PZP)}!$A$2:"))
+        self.assertEqual(ws[f"Y{labor.PZP_27 + 11}"].value, f"=ROUND((Y{labor.PZP_27 + 2}/Y{labor.PZP_26 + 2}*100),1)")  # the wage of 2027 to the wage of 2026
+
     def test_crop_forms_are_relinked_and_close_with_the_core_forms(self):
         """No references to the workbooks of previous years; totals of 11 / 23 read 7.4 / 7.5; table 13 counts material costs once."""
         import re
@@ -220,16 +293,18 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("K11+P11+Q11+U11+AE11", t13["J11"].value)
         self.assertIn("R11+S11+T11+AA11+AD11", t13["K11"].value)
         self.assertIn(crops.VP, t13["AF11"].value)  # comparable prices come from the gross output sheet
+        self.assertEqual(t13["I11"].value, f"=ROUND(H11*AF11*{ref(sources.ASM, f'$C${self.registry['asm']['vp_idx_crop']}')}/1000,1)")
         self.assertTrue(wb[crops.BAL]["F36"].value.startswith("=IF("))
 
     def test_livestock_forms_bind_the_unit_costs_to_the_core_forms(self):
-        """Milk cost and cost of the live weight come from the calculator (7.4); МТЗ 24 reads the cost sheet 25."""
+        """Milk cost and cost of the live weight come from table 7.4; МТЗ 24 reads the cost sheet 25."""
         from bp import livestock
         wb = load_workbook(self.build)
         for name in (livestock.C25, livestock.W26, livestock.MTZ24):
             self.assertEqual(wb[name].sheet_state, "visible", name)
         c25 = wb[livestock.C25]
         self.assertEqual(c25["W9"].value, f"={ref(livestock.COST74, 'I18')}")
+        self.assertEqual(c25["U9"].value, f"={ref(summary.S68, 'E8')}")  # the gross yield of the form, as in 6.8
         self.assertIn(ref(livestock.COST74, "H19"), c25["W12"].value)  # the gain cost is solved from the calculator
         self.assertIn(q(sources.ASM), c25["F28"].value)  # social contributions at the rate of the whole plan
         self.assertIn(ref(livestock.FEED, "E15"), c25["G28"].value)
@@ -446,8 +521,8 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(res.returncode, 0, (res.stdout + res.stderr)[-800:])
         formulas, values = load_workbook(final), load_workbook(final, data_only=True)
         self.assertTrue(str(formulas["ВЫРУЧКА ТОВАРН 7.5"]["U29"].value).startswith("="))
-        self.assertAlmostEqual(values["ВЫРУЧКА ТОВАРН 7.5"]["U29"].value, 17332.1272, delta=0.001)
-        self.assertAlmostEqual(values["ТАБЛИЦА 13"]["E76"].value, 342, delta=0.001)
+        self.assertAlmostEqual(values["ВЫРУЧКА ТОВАРН 7.5"]["U29"].value, 17775.0268, delta=0.001)
+        self.assertAlmostEqual(values["ТАБЛИЦА 13"]["E76"].value, 304, delta=0.001)
         self.assertEqual(values["ОСНОВНЫЕ ПОКАЗАТЕЛИ 6.8"]["J20"].value, "х")
         with zipfile.ZipFile(self.build) as before, zipfile.ZipFile(final) as after:
             self.assertEqual([i.filename for i in before.infolist()], [i.filename for i in after.infolist()])
@@ -477,7 +552,9 @@ class EndToEnd(unittest.TestCase):
                             for i, it in enumerate(registry_items)))  # the registry repeats the text of the justified row
         self.assertIn("IF(OR(NOT(ISNUMBER(D", ws[f"F{just['rows']['revenue']}"].value)
         self.assertIn(q(summary.S68), ws[f"D{just['rows']['revenue']}"].value)
-        self.assertIn("709", justify.KNOWN[(justify.S20, 7)])  # the stale estimate of the approved sheet: reported, not corrected
+        self.assertIn("709", justify.KNOWN[(justify.S20, 7)])  # the stale estimate of the programme sheet: reported, not corrected
+        self.assertIn("9 020,74", justify.KNOWN[(justify.M19, 26)])  # the yield of the programme sheet against the form: to be re-agreed
+        self.assertIn(justify._ranges([8, 9, 10, 25, 26]), "8–10, 25–26")
         self.assertEqual((wb["ПРИБЫЛЬ 54"]["I4"].value, wb["ТРУД 37"]["I5"].value), ("2027 к 2026, %", "2027 к 2026, %"))
         self.assertTrue(wb["ПРИБЫЛЬ 54"]["I6"].value.startswith("=IF(OR(N("))
         dbst = wb[misc.DBST]
@@ -508,9 +585,10 @@ class EndToEnd(unittest.TestCase):
         texts = [row["cells"][-1] for t in tables if len(t["cols"]) == 7 for row in t["rows"]]
         self.assertGreater(len(texts), 200)
         self.assertTrue(all(t and "None" not in t and "#VALUE" not in t for t in texts))
-        self.assertTrue(texts[0].startswith("Прирост +945,1 тыс. руб. (+5,8 %): молоко +896,5"), texts[0])
+        self.assertTrue(texts[0].startswith("Прирост +1\u00a0388,0 тыс. руб. (+8,5 %): молоко +1\u00a0339,4"), texts[0])
         self.assertTrue(all(len(t["cols"]) == 6 for t in tables if len(t["cols"]) != 7))  # the section explained by a paragraph
-        self.assertEqual(len(doc["notes"]["items"]), 4)
+        self.assertEqual(len(doc["notes"]["items"]), 5)  # the cells of one sheet with one reason make a single note
+        self.assertTrue(doc["notes"]["items"][3].startswith("МОЛОКО 19!M8–26: "), doc["notes"]["items"][3])
         # the main workbook after the split: the sheets of the source, the values equal to the recalculated model
         main_raw, main_recalc = TMP / "main_raw.xlsx", TMP / "main_recalc.xlsx"
         res = subprocess.run([PY, "-I", str(ROOT / "scripts" / "split_workbook.py"), str(self.build), str(recalc), str(SRC),
@@ -558,10 +636,13 @@ class EndToEnd(unittest.TestCase):
             self.assertTrue(all(row.find(qn("w:trPr") + "/" + qn("w:cantSplit")) is not None for row in rows))
             self.assertEqual(sum(int(col.get(qn("w:w"))) for col in table._tbl.tblGrid), bp_text.TEXT_WIDTH)
         joined = "\n".join(texts) + "\n".join(c.text for t in doc.tables[5:] for row in t.rows for c in row.cells)
-        for figure in ("3\u00a0973,8", "17\u00a0332,1", "1\u00a0553,75", "109,8", "4\u00a0768,3"):
+        for figure in ("3\u00a0973,8", "17\u00a0775,0", "23\u00a0094,1", "1\u00a0553,75", "109,8", "9\u00a0371"):
             self.assertIn(figure, joined)
         self.assertNotIn("None", joined)  # a missing figure would show as the word None
         self.assertNotIn("{", joined)  # an unsubstituted placeholder of the text
+        written = "\n".join(body) + "\n".join(c.text for t in doc.tables[5:] for row in t.rows for c in row.cells).lower()
+        for word in ("калькулятор", "утверждённ", "утвержженн", "презентац", "техническ"):  # the plan is not "calculated by" side files
+            self.assertNotIn(word, written, word)
 
     def test_word_document_renders(self):
         """render.js (docx-js) builds the document from the content JSON; the skill's postcheck accepts it."""

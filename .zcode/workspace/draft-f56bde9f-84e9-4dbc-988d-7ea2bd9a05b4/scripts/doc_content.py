@@ -15,7 +15,7 @@ from openpyxl import load_workbook
 sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # the isolated mode (-I) does not add the script directory
 from bp.common import SIGNATORIES  # noqa: E402
-from bp.justify import KNOWN, NUM, Values, fmt_ru, render_text  # noqa: E402
+from bp.justify import KNOWN, NUM, Values, _ranges, fmt_ru, render_text  # noqa: E402
 
 TITLE = "Обоснование темпов роста показателей бизнес-плана на 2027 год"
 SUBTITLE = "филиал «Бубны» УП «МИНГАЗ»"
@@ -25,13 +25,14 @@ INTRO = (
     "Графа «2026» — оценка исполнения бизнес-плана 2026 года, графа «2027» — план. Для количественных показателей приведён темп "
     "роста в процентах, для долей, рентабельности и темпов — изменение в пунктах, для цен — индекс к оценке 2026 года; знак «х» — "
     "показатель не применяется. Суммы — в тыс. руб., если единица измерения не указана иначе.",
-    "Реестр темпов роста показателей с указанием форм и ячеек бизнес-плана приведён в приложении; расхождения в утверждённых "
-    "листах, влияющие на темпы, перечислены в конце документа.",
+    "Реестр темпов роста показателей с указанием форм и ячеек бизнес-плана приведён в приложении; расхождения в листах "
+    "производственной программы, влияющие на темпы, перечислены в конце документа.",
 )
 APPENDIX_TITLE = "Приложение. Реестр темпов роста показателей 2027 года к 2026 году"
-NOTES_TITLE = "Расхождения в утверждённых листах, влияющие на темпы роста"
-NOTES_INTRO = ("Приведённые ниже ячейки утверждённых (жёлтых) листов дают иной темп, чем расчёт по показателям плана. Листы не "
-               "исправлялись; в реестре и в разделах показатель обоснован по данным производственной программы.")
+NOTES_TITLE = "Расхождения в листах производственной программы, влияющие на темпы роста"
+NOTES_INTRO = ("Приведённые ниже ячейки листов дают иной темп, чем сводная форма и обоснование. Листы не исправлялись; показатели, "
+               "заданные формой сх (надой и удой молока, продажа молока, среднесуточный привес), в сводной форме приведены к форме сх — "
+               "расхождения листов производственной программы с ними вынесены на пересогласование.")
 CODES = set("#,0.+;-")
 
 
@@ -104,7 +105,10 @@ def content(wb, reg):
                                    *cells("DEF", r), str(ws[f"G{r}"].value or ""), str(ws[f"H{r}"].value or ""),
                                    reference(blocks, entry["row"])], "sub": False, "bold": False})
     places = {src["form"]: (src["short"], src["col"]) for src in just["sources"]}
-    notes = [f"{places[sheet][0]}!{places[sheet][1]}{row}: {reason}" for (sheet, row), reason in KNOWN.items()]
+    groups: dict = {}  # the cells of one sheet with one reason make a single note: «МОЛОКО 19!M8–26: …»
+    for (sheet, row), reason in KNOWN.items():
+        groups.setdefault((sheet, reason), []).append(row)
+    notes = [f"{places[sheet][0]}!{places[sheet][1]}{_ranges(rows)}: {reason}" for (sheet, reason), rows in groups.items()]
     return {
         "title": TITLE, "subtitle": SUBTITLE, "intro": list(INTRO), "sections": sections,
         "appendix": {"title": APPENDIX_TITLE,

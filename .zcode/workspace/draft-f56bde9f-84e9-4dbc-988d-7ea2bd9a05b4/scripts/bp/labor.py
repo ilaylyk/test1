@@ -5,7 +5,7 @@ from .common import ASM, MONTHS_RU, col_shift, q, ref, sign_block
 from .core import M75, PLAN77, REV75, clear_block, fml, growth_column, put
 
 P54, T37, PZP = "ПРИБЫЛЬ 54", "ТРУД 37", "ПЛАН ПО ЗП"
-DEPR_2026 = 3791.0          # ТЗ 4.4: depreciation, plan 2026
+DEPR_2026 = 3791.0          # the depreciation of the plan of 2026
 WORKERS_SHARE = (118, 164)  # plan 2026: workers / headcount
 AUP_2026 = 33               # plan 2026: АУП headcount
 SOCIAL_RATE = "1.31"        # payroll fund with social contributions (as in the source form)
@@ -118,26 +118,41 @@ def _payroll_block(ws, r0: int, hc, fund, contract, revenue, label_year) -> dict
     return {"hc": r0 + HC, "wage": r0 + WAGE, "fund": r0 + FUND, "contract": r0 + CON, "rev": r0 + REV}
 
 
+PZP_26, PZP_27 = 3, 13  # header rows (the year and the months) of the blocks of 2026 / 2027 of ПЛАН ПО ЗП; a title stands a row above
+PZP_LOOK = (32, 48)  # rows of the source file holding the block of 2026: the title, the header and the 15 rows below (their look)
+
+
 def build_plan_zp(wb, a, fx_obj):
+    """«ПЛАН ПО ЗП»: two blocks only — the estimate of 2026 and the plan of 2027 with the growth lines to it. The blocks of 2023 and
+    2025 of the source are removed; the block of 2026 moves to the top of the sheet keeping its look, the block of 2027 is a copy."""
     ws = wb[PZP]
-    clear_block(ws, 33, "A", 40, "Y")
-    clear_block(ws, 3, "Z", 53, "AB")  # obsolete scratch to the right of the tables
-    ws["A32"] = ('Показатели среднемесячной заработной платы по филиалу "Бубны" в 2026 году (оценка), '
-                 'соотношение темпов роста выручки и заработной платы')
-
-    # 2026 estimate: months of the facts sheet (fund = total fund including contractors); growth lines vs 2025 are kept
-    rows26 = _payroll_block(ws, 33, lambda i: fx_obj.m("hc", i), lambda i: fx_obj.m("fund", i),
+    first, last = PZP_LOOK
+    look = [[copy(ws.cell(row=r, column=c)._style) for c in range(1, 27)] for r in range(first, last)]
+    heights = [ws.row_dimensions[r].height for r in range(first, last)]
+    blank = copy(ws.cell(row=100, column=1)._style)
+    for mr in list(ws.merged_cells.ranges):
+        ws.unmerge_cells(str(mr))
+    for r in range(1, 80):  # the sheet starts from a clean page: no values, no borders, no heights of the removed blocks
+        for c in range(1, 29):
+            cell = ws.cell(row=r, column=c)
+            cell.value, cell._style = None, copy(blank)
+        ws.row_dimensions[r].height = None
+        ws.row_dimensions[r].hidden = False
+    titles = ((PZP_26, 'Показатели среднемесячной заработной платы по филиалу "Бубны" в 2026 году (оценка)'),
+              (PZP_27, 'Показатели среднемесячной заработной платы по филиалу "Бубны" в 2027 году (план), '
+                       'соотношение темпов роста выручки и заработной платы'))
+    for r0, title in titles:
+        for dr in range(-1, last - first - 1):  # −1 .. 14: the title row, the header and the rows below the block
+            for ci in range(1, 27):
+                ws.cell(row=r0 + dr, column=ci)._style = copy(look[dr + 1][ci - 1])
+            ws.row_dimensions[r0 + dr].height = heights[dr + 1]
+        ws.merge_cells(f"A{r0 - 1}:Y{r0 - 1}")
+        ws[f"A{r0 - 1}"] = title
+    # 2026 estimate: months of the facts sheet (fund = total fund including contractors)
+    rows26 = _payroll_block(ws, PZP_26, lambda i: fx_obj.m("hc", i), lambda i: fx_obj.m("fund", i),
                             lambda i: fx_obj.m("contract", i), lambda i: fx_obj.m("rev", i), 2026)
-
-    # 2027 plan: months of the assumptions sheet, revenue from 7.5; block styled as a copy of the 2026 block
-    r0 = 49
-    for dr in range(-1, 15):
-        for ci in range(1, 26):  # A..Y
-            ws.cell(row=r0 + dr, column=ci)._style = copy(ws.cell(row=33 + dr, column=ci)._style)
-        ws.row_dimensions[r0 + dr].height = ws.row_dimensions[33 + dr].height
-    ws.merge_cells(f"A{r0 - 1}:Y{r0 - 1}")
-    ws[f"A{r0 - 1}"] = ('Показатели среднемесячной заработной платы по филиалу "Бубны" в 2027 году (план), '
-                        'соотношение темпов роста выручки и заработной платы')
+    # 2027 plan: months of the assumptions sheet, revenue from 7.5
+    r0 = PZP_27
     rows27 = _payroll_block(ws, r0, lambda i: a.m("hc", i), lambda i: a.m("fund_all_m", i),
                             lambda i: a.m("contract_m", i), lambda i: f"={ref(REV75, f'{M75[i]}29')}", 2027)
     for off in (8, 10, 11, 12, 14):
@@ -151,8 +166,8 @@ def build_plan_zp(wb, a, fx_obj):
         ws[f"{c}{r0 + 11}"] = f"=ROUND(({c}{rows27['wage']}/{c}{p_wage}*100),1)"
         ws[f"{c}{r0 + 12}"] = f"={c}{rows27['rev']}/{c}{p_rev}*100"
         ws[f"{c}{r0 + 14}"] = f"=ROUND((({c}{rows27['rev']}/{c}{rows27['hc']})/({c}{p_rev}/{c}{p_hc})*100),1)"
-    sign_block(ws, 65, line_col="C")
-    ws.print_area = f"{q(PZP)}!$A$32:$Y$66"
+    end = sign_block(ws, r0 + 17, line_col="C")
+    ws.print_area = f"{q(PZP)}!$A${PZP_26 - 1}:$Y${end + 1}"
     return {"y2026": rows26, "y2027": rows27}
 
 

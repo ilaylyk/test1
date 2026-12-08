@@ -11,7 +11,7 @@ from .common import INPUT_FILL, q, ref, sign_block, style_header
 from .core import COST74, REV75, clear_block, fml, put
 from .crops import BAL, FEED, MTZ24, _label, _merged_label, _wrap
 from .sources import fx
-from .summary import VP
+from .summary import S68, VP
 
 C25, W26, P18, M19 = "СЕБЕСТОИМОСТЬ ЖИВОТНОВОДСТВА 25", "ЖИВОЙ ВЕС 26", "ПРИВЕС 18", "МОЛОКО 19"
 T28, T29 = "ТАБЛИЦА 28", "ТАБЛИЦА 29"
@@ -81,7 +81,7 @@ def build_26(wb):
     fml(ws, "J9", "=IF(C9=0,0,ROUND(D9/C9*1000,0))", "J9", "0")
     fml(ws, "J17", "=IF(C17=0,0,ROUND(D17/C17*1000,1))", "J9", "0.0")
     sign_block(ws, 26, roles=("zootechnician", "economist"), label_col="B", line_col="D")
-    _label(ws, "B30", "Контроль: себестоимость 1 т живого веса, реализованного на мясо, равна калькулятору (7.4)", "B25")
+    _label(ws, "B30", "Контроль: себестоимость 1 т живого веса, реализованного на мясо, равна таблице 7.4", "B25")
     fml(ws, "E30", f'=IF(ABS(E25-{ref(COST74, "H19")})<=1,"OK","расхождение "&TEXT(E25-{ref(COST74, "H19")},"0.0"))', "E25")
     _label(ws, "B31", "Контроль: реализация на мясо совпадает с 7.5 (тонн живого веса)", "B25")
     fml(ws, "E31", f'=IF(ABS(D21-{ref(REV75, "G20")})<0.05,"OK","расхождение")', "E25")
@@ -114,7 +114,7 @@ def build_25(wb, a):
     clear_block(ws, 30, "H", 30, "K")
     ws_f = wb[FEED]
     clear_block(ws_f, 20, "R", 33, "W")
-    put(ws, "R8", "коэффициент приведения структуры затрат к себестоимости калькулятора (7.4)", "P8")
+    put(ws, "R8", "коэффициент приведения структуры затрат к себестоимости таблицы 7.4", "P8")
     _wrap(ws, "R8")
     ws.column_dimensions["R"].width = 13
     # output and cost of the products
@@ -126,7 +126,7 @@ def build_25(wb, a):
     for r, src in ((9, 18), (12, 19)):
         fml(ws, f"Y{r}", f'=IF(OR({ref(COST74, f"E{src}")}=0,{ref(COST74, f"H{src}")}=0),"х",ROUND({ref(COST74, f"H{src}")}/'
                         f'{ref(COST74, f"E{src}")}*100,1))', "X9", "0.0")
-    fml(ws, "U9", f"={ref(M19, 'K26')}", "U9", "#,##0.00")
+    fml(ws, "U9", f"={ref(S68, 'E8')}", "U9", "#,##0.00")  # the gross yield of the form, as in the summary form 6.8
     fml(ws, "V9", f"={ref(VP, 'K9')}", "V9", "#,##0.0")
     fml(ws, "W9", f"={ref(COST74, 'I18')}", "W9", cost)  # milk: annual cost of the calculator
     fml(ws, "X9", "=IF(U9=0,0,ROUND(W9/U9*1000,0))", "X9", "#,##0")
@@ -148,7 +148,7 @@ def build_25(wb, a):
     fml(ws, "C12", "=W9+W11+P12", "C12", cost)  # milk 90 % + new-born calves 10 % of the cost net of by-products
     fml(ws, "C13", "=W12+P13", "C13", cost)
     # structure of the costs by elements before the scaling (rows 28-29): norms of the draft, feeds from the feed sheet
-    _label(ws, "B26", "Расчёт структуры затрат по элементам до приведения к калькулятору (корма — из расчёта потребности в кормах)", "B17")
+    _label(ws, "B26", "Расчёт структуры затрат по элементам до приведения к таблице 7.4 (корма — из расчёта потребности в кормах)", "B17")
     for col, name in zip(("B",) + ELEMENTS + ("R", "S"), ("Группа животных",) + ELEMENT_NAMES + ("итого", "коэффициент")):
         put(ws, f"{col}27", name)
         style_header(ws, f"{col}27")

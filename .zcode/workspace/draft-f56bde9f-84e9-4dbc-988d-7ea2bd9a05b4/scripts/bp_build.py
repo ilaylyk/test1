@@ -1,8 +1,9 @@
 """Build the 2027 business plan workbook (financial block) from the source BP file.
 
-usage: python -I scripts/bp_build.py inputs/bp2027.xlsx inputs/calc.xlsx work/build.xlsx [inputs/dop/mz_analiz.xlsx]
+usage: python -I scripts/bp_build.py inputs/bp2027.xlsx inputs/calc4/calc_v2.xlsx work/build.xlsx [inputs/dop/mz_analiz.xlsx] [inputs/dop/vp2026.xlsx]
 The optional fourth file is the example of the branch «Анализ материальных затрат …» — the material costs by article in the
-context of months are built on it.
+context of months are built on it. The optional fifth file is the expected gross output of the branch (the estimate of 2026 by
+product); without it the default path of sources.SRC_VP is used.
 """
 import json
 import sys
@@ -28,6 +29,9 @@ FREEZE = (cash.CASH_26, "121", "Лист4", "ВП", "Лист9")
 def main() -> None:
     src, calc, out = sys.argv[1:4]
     example = sys.argv[4] if len(sys.argv) > 4 else None  # the example of the material costs by article (optional)
+    vp_file = Path(sys.argv[5]) if len(sys.argv) > 5 else Path(sources.SRC_VP)  # the expected gross output of 2026 (optional)
+    if not vp_file.exists():
+        sys.exit(f"the expected gross output of 2026 is not found: {vp_file}")
     wb = load_workbook(src)
     external_left = crops.relink(wb)  # references to the workbooks of previous years -> sheets of this workbook
     sources.build_calculator(wb, calc)
@@ -40,12 +44,12 @@ def main() -> None:
     labor.build_54(wb, a, fx_obj)
     zp_rows = labor.build_plan_zp(wb, a, fx_obj)
     labor.build_37(wb, a, fx_obj, zp_rows)
-    summary.build_vp(wb)
+    summary.build_vp(wb, a, fx_obj, vp_file)
     summary.build_13(wb, a, fx_obj)
     summary.build_68(wb, a, fx_obj)
     crops.build_11(wb, fx_obj)
     crops.build_23(wb, fx_obj)
-    crops.build_13(wb)
+    crops.build_13(wb, a)
     crops.build_vsp(wb)
     crops.build_nzp(wb)
     crops.fix_vp_nzp(wb)

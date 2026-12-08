@@ -4,7 +4,7 @@
 # usage: bash scripts/pipeline.sh     (from the root of the workspace)
 set -euo pipefail
 PY=/c/Users/ilayl/.zcode/preinstalled-tools/production/bin/zcode-python
-"$PY" -I scripts/bp_build.py inputs/bp2027.xlsx inputs/calc.xlsx work/build.xlsx inputs/dop/mz_analiz.xlsx > work/build_log.txt 2>&1
+"$PY" -I scripts/bp_build.py inputs/bp2027.xlsx inputs/calc4/calc_v2.xlsx work/build.xlsx inputs/dop/mz_analiz.xlsx > work/build_log.txt 2>&1
 "$PY" -I scripts/recalc.py work/build.xlsx work/build_recalc.xlsx > work/recalc_log.txt 2>&1
 "$PY" -I scripts/bp/verify.py work/build_recalc.xlsx work/build.registry.json work/verify_final.txt > work/verify_stdout.txt 2>&1
 "$PY" -I scripts/split_workbook.py work/build.xlsx work/build_recalc.xlsx inputs/bp2027.xlsx work/main_raw.xlsx work/calc_raw.xlsx work/mz_raw.xlsx > work/split_log.txt 2>&1

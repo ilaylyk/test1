@@ -117,9 +117,9 @@ def build_purchases(wb):
     """Hidden helper: one row per item of the purchases plan, the yearly cost spread over the months by the quantities; the
     totals by the line of the budget and by the expense article of the source sheet «Баланс»."""
     ws = new_sheet(wb, PURCH)
-    ws["B1"] = "Вспомогательный расчёт: план закупок 2027 (жёлтый лист «ПЛАН ЗАКУПОК 2027») — стоимость позиций по месяцам, тыс. руб."
+    ws["B1"] = "Вспомогательный расчёт: план закупок 2027 (лист «ПЛАН ЗАКУПОК 2027») — стоимость позиций по месяцам, тыс. руб."
     ws["B1"].font = Font(name="Times New Roman", size=12, bold=True)
-    ws["B2"] = ("Стоимость за год переносится из жёлтого листа (руб.) и распределяется по месяцам пропорционально количеству "
+    ws["B2"] = ("Стоимость за год переносится из листа «ПЛАН ЗАКУПОК 2027» (руб.) и распределяется по месяцам пропорционально количеству "
                 "месяца: цен по месяцам в плане нет. Статья баланса — статья расхода листа «Баланс», к которой отнесена позиция.")
     ws["B2"].font = Font(name="Times New Roman", size=10, italic=True)
     head = ["№", "Строка бюджета", "Категория", "Номенклатура", "Ед. изм.", "Кол-во за год", "Стоимость за год, руб."]
@@ -439,7 +439,7 @@ def build_cash_monthly(wb, a, purch):
     r = m.r
     m.rows["cash0"] = r
     m.r += 1
-    m._label(r, "Остаток денежных средств на начало года (ТЗ п. 4.5)", "тыс. руб.", indent=1)
+    m._label(r, "Остаток денежных средств на начало года", "тыс. руб.", indent=1)
     m._style(r, True, False)
     put(ws, f"C{r}", "х")
     fml(ws, f"D{r}", f"={a.a('cash_start')}", fmt=NUM)
@@ -457,9 +457,11 @@ def build_cash_monthly(wb, a, purch):
     for key in ("cash", "need", "excess"):
         put(ws, f"E{m.rows[key]}", "х")
     m.head("СПРАВОЧНО (вне текущего денежного потока филиала)")
-    m.flow("invest", "Инвестиции в основной капитал (с НДС), по листу «инвест» формы сх", "тыс. руб.", lambda i: f"={a.m('invest_m', i)}", 11670)
+    m.flow("invest", "Инвестиции в основной капитал (с НДС), по плану инвестиций", "тыс. руб.", lambda i: f"={a.m('invest_m', i)}", 11670)
+    # the part of the investments paid by the parent company = the other sources of the investment plan (form 53); the total funds
+    # allocated by УП «МИНГАЗ» (the form: «объём средств, выделенных РУПами») stand in 6.8 / ТАБЛИЦА 13
     m.flow("mingaz", "в т.ч. за счёт средств УП «МИНГАЗ» (финансовая помощь)", "тыс. руб.",
-           lambda i: f"={a.a('help_total')}*{a.m('invest_m', i)}/{a.a('invest_total')}", f"={a.a('help_total')}", indent=2)
+           lambda i: f"={a.a('invest_other')}*{a.m('invest_m', i)}/{a.a('invest_total')}", f"={ref(T13, 'D108')}", indent=2)
     m.flow("depr", "Амортизация (источник инвестиций за счёт собственных средств)", "тыс. руб.",
            lambda i: f"={a.m('depr_m', i)}", f"={ref(T13, 'D80')}")
     sign_block(ws, m.r + 1, roles=("director", "economist"), label_col="A", line_col="G")

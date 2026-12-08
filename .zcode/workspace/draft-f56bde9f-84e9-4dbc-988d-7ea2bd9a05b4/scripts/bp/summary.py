@@ -1,6 +1,8 @@
 """Summary forms: ОСНОВНЫЕ ПОКАЗАТЕЛИ 6.8, ТАБЛИЦА 13 (16-1) and the gross output sheet ВП2026."""
 from copy import copy
 
+from openpyxl.styles import Font
+
 from .common import ASM, q, ref, sign_block
 from .core import M77, PLAN77, Q75, REV75, clear_block, fml, put
 from .labor import T37
@@ -8,6 +10,17 @@ from .sources import fx
 
 S68, T13, VP = "ОСНОВНЫЕ ПОКАЗАТЕЛИ 6.8", "ТАБЛИЦА 13", "ВП2026"
 R4, M19, P16, P17, S20 = "РАСТЕНИЕВОДСТВО 4", "МОЛОКО 19", "ПОГОЛОВЬЕ 16", "ПРИПЛОД 17", "СВОД ПРОИЗВОДСТВО 20"
+P18, ZAKL = "ПРИВЕС 18", "ЗАГОТОВКА  КОРМОВ КОРМОЕДИНИЦ"
+# the production indicators of the form (the annual figures of the summary forms): row -> (key, sheet of the programme, cell of the
+# year, cells of the quarters / of the pattern of the months). The quarters and the months keep the pattern of the programme.
+FORM_ROWS_68 = {8: ("milk_total", M19, "K26", ("K11", "K16", "K21")), 9: ("milk_yield", M19, "G26", ("G11", "G16", "G21")),
+                13: ("adg", P18, "X300", ("X285", "X290", "X295")), 14: ("milk_sold", M19, "O26", ("O11", "O16", "O21"))}
+FORM_ROWS_13 = {12: ("milk_total", M19, "$K$26"), 13: ("milk_yield", M19, "$G$26"), 18: ("adg", P18, "$Y$298"),
+                19: ("milk_sold", M19, "$O$26")}
+VP_SRC_SHEET = "ДЕКАБРЬ ожидаемое"  # the expected gross output of the branch: December and January–December on one sheet
+VP_LIV, VP_CROPS = (9, 10), tuple(range(14, 39))  # the products of ВП2026 by industry (the sums stand below / between them)
+VP_OTHER_SHARE = 0.016  # the other production of livestock: the share of the expected gross output of the branch
+NO_PLAN_ROWS = (21, 22, 27, 29, 34)  # the rows of ВП2026 filled in the estimate of 2026 only (the plan shows them under other names)
 # ТАБЛИЦА 13: month columns, cumulative columns (February..December), quarter ends
 TM = ["G", "H", "J", "L", "N", "P", "R", "T", "V", "X", "Z", "AB"]
 TC = [None, "I", "K", "M", "O", "Q", "S", "U", "W", "Y", "AA", "AC"]
@@ -29,9 +42,8 @@ def build_68(wb, a, fx_obj):
     from .labor import P54
     ws = wb[S68]
     ws["D3"], ws["E3"], ws["J3"] = "Факт 2026 год (оценка)", "План на 2027 год", "Темп роста план 2027 к оценке 2026, % или (+;-), п.п."
-    # production: 2026 estimate per the presentation where the production sheets keep plan figures
+    # production: the gain of the estimate of 2026 (the production sheets keep the plan figures)
     fml(ws, "D12", fx(fx_obj, "gain"), "D12", "0.0")
-    fml(ws, "D13", fx(fx_obj, "adg"), "D13", "0")
     for col in "DEFGHI":  # flax is not grown
         put(ws, f"{col}20", 0, f"{col}21", "0")
     put(ws, "J20", "х", "J21")
@@ -57,6 +69,20 @@ def build_68(wb, a, fx_obj):
     line(38, fx(fx_obj, "vp_cur"), "=" + _cum(a, "vp_cur_m", 3),
          ["=" + _cum(a, "vp_cur_m", qi) for qi in range(4)])
     line(40, ref(VP, "I40"), ref(VP, "K40"), [f"=ROUND($E$40*{c}38/$E$38,1)" for c in "FGH"] + ["=E40"])
+    # the production indicators of the form: the years are its figures, the quarters keep the pattern of the programme sheets
+    for r, (key, sheet, year_cell, cells) in FORM_ROWS_68.items():
+        quarters = [f"=ROUND($E{r}*N({ref(sheet, c)})/N({ref(sheet, year_cell)}),1)" for c in cells]
+        line(r, a.f(key, 2026), a.f(key, 2027), quarters + [f"=E{r}"], "0" if r == 13 else "0.0")
+    for col in "DE":  # the area under corn for silage: the estimate of the branch file (775 ha) differs from the form (725 ha)
+        fml(ws, f"{col}24", a.f("corn_silage", 2026 if col == "D" else 2027), f"{col}24", "0")
+    for r, key, fmt in ((35, "feed_total", "0"), (36, "feed_head", "0.0")):  # feed units: the figures of the form
+        fml(ws, f"D{r}", a.f(key, 2026), f"D{r}", fmt)
+        fml(ws, f"E{r}", a.f(key, 2027), f"E{r}", fmt)
+        fml(ws, f"I{r}", f"=E{r}", f"I{r}", fmt)
+    for col in "GH":  # the half-year and the nine months: the structure of the draft formulas at the level of the form
+        body = ws[f"{col}35"].value
+        fml(ws, f"{col}35", f"=ROUND($E$35*({body[1:]})/N({ref(ZAKL, 'D10')}),1)", f"{col}35", "0")
+        fml(ws, f"{col}36", f"=ROUND($E$36*{col}35/$E$35,1)", f"{col}36", "0.0")
     # labour and financial indicators: 2026 estimate / 2027 plan / quarters of ТРУД 37 and ПРИБЫЛЬ 54
     for r, src in ROWS_68.items():
         sheet = T37 if r in (41, 51, 52) else P54
@@ -99,19 +125,51 @@ def build_68(wb, a, fx_obj):
 
 
 # ----------------------------------------------------------------------------------------------
-def build_vp(wb):
-    """ВП2026: comparable-price gross output; quantities from the production sheets, stale external links removed."""
+def build_vp(wb, a, fx_obj, vp_path):
+    """ВП2026: comparable-price gross output.
+
+    The comparable prices and the quantities of December and of the year of the estimate of 2026 come from the expected gross
+    output of the branch (its December sheet); the quantities of the plan of 2027 follow the production programme (milk — the
+    form). The plan by product = the quantity x the comparable price x the index of the industry (the indices of the assumptions
+    bring the industries to the gross output of the form: 103 % to the estimate). Stale external links of the draft are removed."""
+    from openpyxl import load_workbook
+
     ws = wb[VP]
+    src = load_workbook(vp_path, data_only=True)[VP_SRC_SHEET]
     ws["A3"] = 'ПЛАНИРУЕМАЯ ВАЛОВАЯ ПРОДУКЦИЯ В СОПОСТАВИМЫХ ЦЕНАХ ПО ФИЛИАЛУ "БУБНЫ" на 2027 год'
-    ws["H7"], ws["J7"] = "2026 год (оценка)", "2027 год (план)"
+    ws["C7"], ws["E7"], ws["H7"], ws["J7"] = "2025", "2026 (оценка)", "2026 год (оценка)", "2027 год (план)"
     ws["J10"] = f"={ref(S20, 'E21')}"  # продукция выращивания КРС: the same source as СВОД ПРОИЗВОДСТВО 20
+    ws["J9"] = f"={ref(S68, 'E8')}"  # milk: the gross yield of the form (the summary form 6.8)
     ws["K13"] = "=K11+K12"
+    ws["A12"], ws["I12"], ws["K12"] = f"Прочая продукция ({VP_OTHER_SHARE * 100:.1f}".replace(".", ",") + "%)", \
+        f"=I11*{VP_OTHER_SHARE}", f"=K11*{VP_OTHER_SHARE}"
+    for r in VP_LIV + VP_CROPS:
+        price = src[f"B{r}"].value
+        if isinstance(price, (int, float)):
+            ws[f"B{r}"] = price
+        for col, src_col in (("C", "C"), ("E", "E"), ("H", "J")):  # December 2025, December 2026, January–December 2026
+            v = src[f"{src_col}{r}"].value
+            ws[f"{col}{r}"] = v if isinstance(v, (int, float)) else 0
+        ws[f"I{r}"] = f"=H{r}*B{r}/1000"
+        idx = a.a("vp_idx_liv" if r in VP_LIV else "vp_idx_crop")
+        ws[f"K{r}"] = f"=J{r}*B{r}*{idx}/1000"
+    # soya stands in two rows of the source table (rows 19 and 34): the quantity of the estimate of 2026 is summed up in the first one
+    ws["H19"] = sum(v for v in (src[c].value for c in ("J19", "J34")) if isinstance(v, (int, float)))
+    ws["I19"] = "=H19*B19/1000"
+    ws["H34"] = ws["I34"] = 0
+    ws["A41"] = ("План 2027 года по видам продукции: количество × сопоставимая цена × индекс отрасли; индексы доводят валовую "
+                 "продукцию растениеводства и животноводства до темпа роста по форме сх (103 % к оценке 2026 года).")
+    ws["A41"].font = Font(name="Times New Roman", size=9, italic=True)
     for r in list(range(9, 41)) + list(range(62, 94)):  # growth rates of both tables guarded against zero bases
         for col, num, den in (("G", "F", "D"), ("L", "K", "I")):
             c = ws[f"{col}{r}"]
             if isinstance(c.value, str) and c.value.startswith("="):
                 c.value = f'=IF({den}{r}=0,"х",{num}{r}/{den}{r}*100)'
-    for addr in ("J14", "J18", "H21", "J21", "H28", "J28", "J32", "J37"):  # references to a workbook of 2025
+    for r in range(9, 41):  # the plan of 2027 against the estimate: rounded to 0,1 as the growth cells of the other forms; «х» unless
+        ws[f"L{r}"] = f'=IF(OR(N(I{r})<=0,N(K{r})<=0),"х",ROUND(K{r}/I{r}*100,1))'  # both figures are positive
+    for r in NO_PLAN_ROWS:  # the products of the estimate of 2026 that the plan shows under other names: no growth rate
+        ws[f"L{r}"] = "х"
+    for addr in ("J14", "J18", "J21", "J28", "J32", "J37"):  # the plan of 2027: the draft referred to a workbook of 2025
         ws[addr] = 0
     clear_block(ws, 42, "D", 42, "D")
     ws["A42"], ws["J42"] = "Директор филиала", "А.В. Дюрдь"
@@ -130,7 +188,7 @@ def build_13(wb, a, fx_obj):
         16: f"={fx(fx_obj, 'gain')}", 17: f"={fx(fx_obj, 'grow')}", 18: f"={fx(fx_obj, 'adg')}",
         19: f"={fx(fx_obj, 'milk_sold')}", 20: f"={fx(fx_obj, 'meat_sold')}",
         22: f"={ref(R4, 'C6')}", 23: f"={ref(R4, 'C23')}", 24: f"={ref(R4, 'C21')}",
-        25: f"={ref(R4, 'C19')}+{ref(R4, 'C38')}", 26: f"={ref(R4, 'C32')}", 27: f"={ref(R4, 'C27')}",
+        25: f"={ref(R4, 'C19')}+{a.f('corn_silage', 2026)}", 26: f"={ref(R4, 'C32')}", 27: f"={ref(R4, 'C27')}",
         28: f"={ref(R4, 'D6')}", 29: f"={ref(R4, 'D23')}", 30: f"={ref(R4, 'C32')}", 31: f"={ref(R4, 'D27')}",
         32: f"={ref(R4, 'D19')}", 33: f"={ref(R4, 'D38')}",
         34: f"={ref(R4, 'E6')}", 35: f"={ref(R4, 'E23')}", 36: f"={ref(R4, 'E19')}",
@@ -143,6 +201,14 @@ def build_13(wb, a, fx_obj):
     fml(ws, "AB19", ref(M19, "O24"), "AB20", "0.0")
     for r in prod_2026:
         fml(ws, f"F{r}", f'=IF(OR(N(D{r})<=0,N(E{r})<=0),"х",ROUND(E{r}/D{r}*100,1))', f"F{r}", "0.0")
+    # the production indicators of the form: the years are its figures, the months keep the pattern of the programme sheets
+    for r, (key, sheet, annual) in FORM_ROWS_13.items():
+        for col, year in (("D", 2026), ("E", 2027)):
+            fml(ws, f"{col}{r}", a.f(key, year), f"{col}{r}", "0.0")
+        for c in TM + TC[1:]:
+            f = ws[f"{c}{r}"].value
+            if isinstance(f, str) and f.startswith("=") and "!" in f:
+                ws[f"{c}{r}"] = f"=$E{r}*N({f[1:]})/N({ref(sheet, annual)})"
 
     # header of the last two columns (December, year): the look of the neighbouring header cells
     for tl, tpl, text in (("AB6", "Z6", "дек"), ("AC6", "AA6", "январь-декабрь"), ("AB42", "Z42", "=AB6"), ("AC42", "AA42", "=AC6"),
