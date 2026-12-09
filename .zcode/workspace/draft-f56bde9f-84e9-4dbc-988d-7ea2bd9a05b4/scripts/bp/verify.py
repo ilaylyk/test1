@@ -12,7 +12,7 @@ from openpyxl import load_workbook
 sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # the isolated mode (-I) does not add the script directory
 from bp.justify import KNOWN, NBSP, PH, Values, render_text  # noqa: E402
-from bp.sources import HC_2027, HC_Q_CUM, HC_TOTAL_2027, NET_Q_CUM, VA_TOTAL_2027, calibrate_wages  # noqa: E402
+from bp.sources import HC_2027, HC_Q_CUM, HC_TOTAL_2027, NET_PATH_CELLS, VA_TOTAL_2027, calibrate_wages, net_path, va_emp_path  # noqa: E402
 
 ERRORS = ("#DIV/0!", "#REF!", "#VALUE!", "#NAME?", "#N/A", "#NUM!", "#NULL!", "Err:")
 FUND27 = sum(h * w for h, w in zip(HC_2027, calibrate_wages())) / 1000  # the payroll fund of the staff of 2027, thousand rubles
@@ -40,10 +40,10 @@ BUILT = (REV75, COST74, FIN76, PLAN77, ASM, FACT, "ВЫРУЧКА 2027", "СЕБ
 TMV = ("G", "H", "J", "L", "N", "P", "R", "T", "V", "X", "Z", "AB")  # the months of ТАБЛИЦА 13
 REV, COST, VAT, PROFIT = 17775.03, 15617.81, 1616.54, 540.68  # the totals of the model (thousand rubles; the form: 17 775 / 15 618 / 541)
 # the figures of the form (лист «ТЭП (2)») against the summary form 6.8: the row -> (the estimate of 2026, the plan of 2027)
-FORM_68 = {6: (3794, 3974), 7: (1180, 1180), 8: (8758, 9371), 9: (7426, 7854), 12: (684.0, 776.9), 13: (725, 790), 14: (8148, 8808),
+FORM_68 = {6: (3794, 3974), 7: (1180, 1180), 8: (8758, 9371), 9: (7426, 7942), 12: (684.0, 776.9), 13: (725, 790), 14: (8148, 8808),
            15: (638.7, 693.2), 17: (840, 900), 18: (400, 400), 21: (400, 500), 24: (725, 675), 26: (50.7, 54.4), 29: (292.9, 284.0),
            35: (9177, 14256), 36: (62.8, 63.8), 40: (22421.43, 23094.07), 41: (154, 172), 43: (16387, REV), 45: (14897, 16159),
-           46: (14532, COST), 47: (365, PROFIT), 49: (2.5, 3.5), 50: (94, NET_Q_CUM[3]), 51: (154, 172), 52: (2972.6, 3264.0),
+           46: (14532, COST), 47: (365, PROFIT), 49: (2.5, 3.5), 50: (94, 304.0), 51: (154, 172), 52: (2972.6, 3264.0),
            53: (105.0, round(REV / HC_TOTAL_2027, 1)), 57: (5900, 13664), 58: (5900, 13664), 59: (0, 0), 60: (23.6, VA_TOTAL_2027 / HC_TOTAL_2027)}
 
 
@@ -80,6 +80,15 @@ def main() -> None:
         failures += 0 if not items else 1
         lines.append(f"{'OK  ' if not items else 'FAIL'} {label:<70} {len(items):>14}")
         lines.extend(f"       {x}" for x in items[:60])
+
+    # the quarterly paths of the assumptions are derived (bp.sources.net_path / va_emp_path): the year is the figure of the form
+    profit_cum = [v(PLAN77, c) for c in NET_PATH_CELLS]  # the profit from sales: January–March / June / September / December
+    va_emp_2026 = [v(FACT, f"{'BCDE'[i]}{facts['qrow']['va_emp']}") for i in range(4)]
+    net_q, va_emp_q = net_path(profit_cum), va_emp_path(va_emp_2026)
+    for i, col in enumerate("CDEF"):
+        check(f"чистая прибыль нарастающим итогом, квартал {i + 1}: год формы в долях прибыли от реализации", v(ASM, f"{col}{asm['net_q']}"), net_q[i], 0.06)
+        check(f"добавленная стоимость на 1 работающего нарастающим итогом, квартал {i + 1}: сезонность 2026 при годе формы",
+              v(ASM, f"{col}{asm['va_emp_q']}"), va_emp_q[i], 0.06)
 
     lines.append("=== 7.5 Выручка ===")
     for addr, name, exp in (("U8", "пшеница", 900 * 450 * 1.1 / 1000), ("U10", "тритикале", 675 * 320 * 1.1 / 1000),
@@ -126,10 +135,10 @@ def main() -> None:
     for key, exp, tol in (("rev_total", 17775.112, 0.01), ("cost_total", 15617.805, 0.01), ("vat_total", 1616.551, 0.01),
                           ("profit_total", 540.756, 0.01), ("w_dev", -0.0775, 0.01)):
         check(f"допущение {key}", v(ASM, f"C{asm[key]}"), exp, tol)
-    for key, exp in (("net_total", NET_Q_CUM[3]), ("va_emp", VA_TOTAL_2027 / HC_TOTAL_2027), ("help_total", 13664),
+    for key, exp in (("net_total", net_q[3]), ("va_emp", VA_TOTAL_2027 / HC_TOTAL_2027), ("help_total", 13664),
                      ("vp_comp", 23094.07), ("vp_comp_crop", 8895.03), ("vp_comp_liv", 14199.04)):
         check(f"допущение {key} (форма сх)", v(ASM, f"C{asm[key]}"), exp, 0.01)
-    for key, exp in ((("form_" + k), exp) for k, exp in (("milk_total", 9371), ("milk_yield", 7854), ("adg", 790), ("milk_sold", 8808),
+    for key, exp in ((("form_" + k), exp) for k, exp in (("milk_total", 9371), ("milk_yield", 7942), ("adg", 790), ("milk_sold", 8808),
                                                         ("corn_silage", 675), ("feed_total", 14256), ("feed_head", 63.8))):
         check(f"допущение {key}: план 2027 (форма сх)", v(ASM, f"D{asm[key]}"), exp, 0.001)
     show("индексы сопоставимых цен 2027: растениеводство / животноводство", [v(ASM, f"C{asm[k]}") for k in ("vp_idx_crop", "vp_idx_liv")])
@@ -157,7 +166,7 @@ def main() -> None:
 
     lines.append("=== ПРИБЫЛЬ 54 ===")
     for addr, exp, tol in (("E6", REV, 0.1), ("E7", VAT, 0.1), ("E9", COST, 0.1), ("E11", PROFIT, 0.1),
-                           ("E25", NET_Q_CUM[3], 0.001), ("F25", NET_Q_CUM[0], 0.001), ("G25", NET_Q_CUM[1], 0.001), ("H25", NET_Q_CUM[2], 0.001),
+                           ("E25", net_q[3], 0.001), ("F25", net_q[0], 0.001), ("G25", net_q[1], 0.001), ("H25", net_q[2], 0.001),
                            ("D6", 16387, 0.5), ("D7", 1490, 0.5), ("D9", 14532, 0.5), ("D11", 365, 0.05), ("D25", 94, 0.001),
                            ("E31", 3.0, 0.05), ("E30", 3.5, 0.05), ("D31", 2.2, 0.05)):
         check(f"54!{addr}", v("ПРИБЫЛЬ 54", addr), exp, tol)
@@ -197,7 +206,7 @@ def main() -> None:
 
     lines.append("=== ТАБЛИЦА 13 ===")
     for addr, exp, tol in (("E55", REV, 0.1), ("D55", 16387, 0.5), ("E60", COST, 0.1), ("D60", 14532, 0.5),
-                           ("E65", PROFIT, 0.1), ("D65", 365, 0.05), ("E76", NET_Q_CUM[3], 0.001), ("D76", 94, 0.001),
+                           ("E65", PROFIT, 0.1), ("D65", 365, 0.05), ("E76", net_q[3], 0.001), ("D76", 94, 0.001),
                            ("E78", 3.0, 0.05), ("D78", 2.2, 0.05), ("E77", 3.5, 0.05),
                            ("E90", HC_TOTAL_2027, 0.05), ("D90", 154.0, 0.05), ("E91", 3264.0, 0.5), ("D91", 2972.6, 0.5),
                            ("E57", REV / HC_TOTAL_2027, 0.05), ("D57", 105.0, 0.05), ("E64", round(VA_TOTAL_2027 / HC_TOTAL_2027, 1), 0.05),
@@ -209,7 +218,7 @@ def main() -> None:
     for addr in ("K55", "Q55", "W55", "AC55", "K60", "Q60", "W60", "AC60", "K65", "Q65", "W65", "AC65", "K76", "Q76", "W76",
                  "E45", "E54", "E63", "E79", "E82", "E84", "D54", "D63", "D79", "D81", "F51"):
         show(f"Т13!{addr}", v(T13, addr))
-    for col, exp in zip(("K", "Q", "W", "AC"), NET_Q_CUM):  # net profit cumulative by quarter
+    for col, exp in zip(("K", "Q", "W", "AC"), net_q):  # net profit cumulative by quarter
         check(f"Т13!{col}76 чистая прибыль нарастающим итогом", v(T13, f"{col}76"), exp, 0.001)
     for r68, r13 in ((6, 9), (7, 11), (8, 12), (9, 13), (12, 16), (13, 18), (14, 19), (15, 20)):  # ТАБЛИЦА 13 and 6.8 hold the
         for col, exp in (("D", FORM_68[r68][0]), ("E", FORM_68[r68][1])):  # same indicators in different rows: both follow the form

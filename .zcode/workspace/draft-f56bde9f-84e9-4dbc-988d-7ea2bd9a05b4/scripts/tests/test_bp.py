@@ -56,6 +56,16 @@ class PureHelpers(unittest.TestCase):
         for month, presentation in zip(sources.HC_2027[:-1], sources.HC_PATH[:-1]):  # the last month takes the rounding residue
             self.assertAlmostEqual(month / presentation, scale, delta=0.001)
 
+    def test_quarterly_paths_keep_the_year_of_the_form(self):
+        """The form holds the year figures only: the net profit by quarter follows the cumulative profit from sales of the plan,
+        the value added per a worker keeps the seasonality of the estimate of 2026; both end with the year of the form."""
+        self.assertEqual(sources.net_path([50, 120, 300, 400]), [38.0, 91.2, 228.0, 304.0])
+        va26 = [13.5, 28.5, 31.2, 23.6]
+        path = sources.va_emp_path(va26)
+        self.assertEqual(round(path[3] * sources.HC_TOTAL_2027, 6), sources.VA_TOTAL_2027)  # the year × the headcount = the form
+        self.assertEqual([round(b / a * 100, 1) for a, b in zip(va26, path)], [117.8, 117.9, 117.6, 117.8])  # one rate for every period
+        self.assertEqual((sources.MILK_2027_T, sources.COWS_2027, sources.MILK_YIELD_2027), (9371, 1180, 7942))  # 9 371 t / 1 180 cows
+
     def test_text_columns_never_split_a_number(self):
         """The columns of the tables of the Word text: the width of the text; a numeric column holds its longest figure and the
         longest word of its bold header; the header is broken into lines by whole words."""
@@ -270,6 +280,22 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue(all(c.value is None for r in range(labor.PZP_27 + 22, 80) for c in ws[r]))  # nothing below the signatures
         self.assertTrue(ws.print_area.startswith(f"{q(labor.PZP)}!$A$2:"))
         self.assertEqual(ws[f"Y{labor.PZP_27 + 11}"].value, f"=ROUND((Y{labor.PZP_27 + 2}/Y{labor.PZP_26 + 2}*100),1)")  # the wage of 2027 to the wage of 2026
+
+    def test_quarterly_paths_are_live_formulas(self):
+        """On the assumptions sheet the quarterly paths are formulas (not typed figures): the net profit — through the cumulative
+        profit from sales of 7.7, the value added per a worker — through the estimate of 2026; the year is the figure of the form."""
+        from bp import core
+        asm, facts, wb = self.registry["asm"], self.registry["facts"], load_workbook(self.build)
+        ws, plan, fact = wb[sources.ASM], q(core.PLAN77), q(sources.FACT)
+        total = ref(sources.ASM, f"$C${asm['net_total']}")
+        self.assertEqual(ws[f"C{asm['net_q']}"].value, f"=ROUND({total}*{plan}!E46/{plan}!T47,1)")
+        self.assertEqual(ws[f"E{asm['net_q']}"].value, f"=ROUND({total}*{plan}!P47/{plan}!T47,1)")
+        self.assertEqual(ws[f"F{asm['net_q']}"].value, f"={total}")
+        va, row = ref(sources.ASM, f"$C${asm['va_emp']}"), facts["qrow"]["va_emp"]
+        self.assertEqual(ws[f"C{asm['va_emp_q']}"].value, f"=ROUND({fact}!B{row}*{va}/{fact}!E{row},1)")
+        self.assertEqual(ws[f"F{asm['va_emp_q']}"].value, f"={va}")
+        for key in ("net_q", "va_emp_q"):  # calculated cells are not marked as inputs
+            self.assertTrue(all(ws[f"{col}{asm[key]}"].fill.fgColor.rgb in (None, "00000000") for col in "CDEF"), key)
 
     def test_crop_forms_are_relinked_and_close_with_the_core_forms(self):
         """No references to the workbooks of previous years; totals of 11 / 23 read 7.4 / 7.5; table 13 counts material costs once."""

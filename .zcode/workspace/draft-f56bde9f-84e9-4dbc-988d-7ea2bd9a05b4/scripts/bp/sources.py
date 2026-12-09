@@ -125,9 +125,12 @@ FACT_ROWS = [
 ]
 # the production indicators of the form that the summary forms 6.8 and ТАБЛИЦА 13 follow: (key, label, 2026 estimate, 2027
 # plan, unit, format). The detail sheets of the production programme keep their own figures (the form is the base of the plan).
+MILK_2027_T, COWS_2027 = 9371, 1180  # the form: the gross milk yield of the plan and the cows
+# the form holds 7 854 kg (+5,8 %) against +7,0 % of the gross yield; by the customer's decision the yield follows the gross yield
+MILK_YIELD_2027 = round(MILK_2027_T * 1000 / COWS_2027)
 FORM_ROWS = [
-    ("milk_total", "Валовый надой молока", 8758, 9371, "тонн", "#,##0"),
-    ("milk_yield", "Удой на 1 фуражную корову", 7426, 7854, "кг", "#,##0"),
+    ("milk_total", "Валовый надой молока", 8758, MILK_2027_T, "тонн", "#,##0"),
+    ("milk_yield", "Удой на 1 фуражную корову", 7426, MILK_YIELD_2027, "кг", "#,##0"),
     ("adg", "Среднесуточный привес КРС", 725, 790, "грамм", "#,##0"),
     ("milk_sold", "Реализация молока (физический вес)", 8148, 8808, "тонн", "#,##0"),
     ("corn_silage", "Площадь под кукурузу на силос и зелёный корм", 725, 675, "га", "#,##0"),
@@ -565,9 +568,23 @@ NET_TOTAL_2027 = 304.0  # net profit of the plan (the form, «ТЭП (2)»)
 VA_TOTAL_2027 = 4780.0  # value added of the plan (the form)
 VP_2027 = {"total": 23094.07, "crop": 8895.03, "liv": 14199.04}  # gross output in comparable prices (the form)
 HELP_TOTAL_2027 = 13664.0  # the funds allocated to the branch by the parent company (the form: «объём средств, выделенных РУПами»)
-# the quarterly paths keep the shape of the previous targets (32 / 80 / 318 / 342 and 11,4 / 27,4 / 30,8 / 21,1) at the level of the form
-NET_Q_CUM = [round(x * NET_TOTAL_2027 / 342, 1) for x in (32, 80, 318)] + [NET_TOTAL_2027]
-VA_EMP_Q_CUM = [round(x * (VA_TOTAL_2027 / HC_TOTAL_2027) / 21.1, 1) for x in (11.4, 27.4, 30.8)] + [VA_TOTAL_2027 / HC_TOTAL_2027]
+# The quarterly paths are derived — the form holds the year figures only (the decision of the customer: the year must not change,
+# the quarters are ours to split): the net profit follows the cumulative profit from sales of the plan, the value added per a
+# worker keeps the seasonality of the estimate of 2026.
+NET_PATH_CELLS = ("E46", "L47", "P47", "T47")  # ПЛАН РЕАЛИЗ 7.7: the profit from sales, January–March / June / September / December
+
+
+def net_path(profit_cum) -> list:
+    """The net profit cumulative by quarter (the last figure is the year of the form) through the cumulative profit from sales."""
+    return [round(NET_TOTAL_2027 * p / profit_cum[3], 1) for p in profit_cum[:3]] + [NET_TOTAL_2027]
+
+
+def va_emp_path(va_emp_2026) -> list:
+    """The value added per a worker cumulative by quarter: the seasonality of the estimate of 2026 at the level of the form."""
+    year = VA_TOTAL_2027 / HC_TOTAL_2027
+    return [round(x * year / va_emp_2026[3], 1) for x in va_emp_2026[:3]] + [year]
+
+
 HC_Q_CUM = [round(sum(HC_2027[: 3 * k]) / (3 * k), 1) for k in (1, 2, 3, 4)]  # the cumulative averages of the path
 REV_EMP_Q_CUM = [0, 0, 0, 0]  # placeholders: the sheet calculates revenue / headcount
 INVEST_MONTH = [992.6667, 992.6667, 992.6667, 992.6667, 992.6666, 1242.6667, 992.6667, 992.6667, 992.6667, 992.6667, 992.6666, 1242.6667]
@@ -645,8 +662,8 @@ def build_assumptions(wb, fx_obj: Facts) -> Asm:
         ("wage_total", "Среднемесячная заработная плата (цель)", 3264.0, "руб.", FORM + ", 2027 план"),
         ("hc_total", "Среднесписочная численность (цель)", HC_TOTAL_2027, "чел.", FORM + ", 2027 план"),
         ("rev_emp", "Выручка на 1 работающего (цель)", None, "тыс. руб./чел.", "Расчёт: выручка / численность"),
-        ("va_emp", "Добавленная стоимость на 1 работающего (цель)", round(VA_TOTAL_2027 / HC_TOTAL_2027, 2), "тыс. руб./чел.",
-         FORM + ", 2027 план: добавленная стоимость 4 780 тыс. руб."),
+        ("va_emp", "Добавленная стоимость на 1 работающего (цель)", VA_TOTAL_2027 / HC_TOTAL_2027, "тыс. руб./чел.",
+         FORM + ", 2027 план: добавленная стоимость 4 780 тыс. руб. на " + f"{HC_TOTAL_2027:,.0f}".replace(",", " ") + " чел."),
         ("vp_comp", "Валовая продукция в сопоставимых ценах (форма сх)", VP_2027["total"], "тыс. руб.", FORM + ", 2027 план"),
         ("vp_comp_crop", "  в т.ч. растениеводство", VP_2027["crop"], "тыс. руб.", FORM + ", 2027 план"),
         ("vp_comp_liv", "  в т.ч. животноводство", VP_2027["liv"], "тыс. руб.", FORM + ", 2027 план"),
@@ -668,10 +685,20 @@ def build_assumptions(wb, fx_obj: Facts) -> Asm:
         ws[f"{col}{r}"] = txt
         style_header(ws, f"{col}{r}")
     r += 1
-    for key, label, vals in (("net_q", "Чистая прибыль", NET_Q_CUM), ("wage_q", "Среднемесячная заработная плата, руб.", WAGE_TARGET_CUM),
+    # the net profit by quarter: the shares of the cumulative profit from sales of the plan (the subsidies bring every quarter
+    # up to them); the year is the figure of the form
+    ws[f"B{r}"] = "Чистая прибыль"
+    style_cell(ws, f"B{r}", align="left")
+    net_formulas = [f"=ROUND({a.a('net_total')}*{ref(PLAN77, c)}/{ref(PLAN77, NET_PATH_CELLS[3])},1)" for c in NET_PATH_CELLS[:3]] \
+        + [f"={a.a('net_total')}"]
+    for col, f in zip("CDEF", net_formulas):
+        ws[f"{col}{r}"] = f
+        style_cell(ws, f"{col}{r}", "0.0")
+    a.row["net_q"] = r
+    r += 1
+    for key, label, vals in (("wage_q", "Среднемесячная заработная плата, руб.", WAGE_TARGET_CUM),
                              ("hc_q", "Среднесписочная численность, чел.", HC_Q_CUM),
-                             ("rev_emp_q", "Выручка на 1 работающего, тыс. руб./чел.", REV_EMP_Q_CUM),
-                             ("va_emp_q", "Добавленная стоимость на 1 работающего, тыс. руб./чел.", VA_EMP_Q_CUM)):
+                             ("rev_emp_q", "Выручка на 1 работающего, тыс. руб./чел.", REV_EMP_Q_CUM)):
         ws[f"B{r}"] = label
         style_cell(ws, f"B{r}", align="left")
         for col, v in zip("CDEF", vals):
@@ -679,6 +706,20 @@ def build_assumptions(wb, fx_obj: Facts) -> Asm:
             style_cell(ws, f"{col}{r}", "0.0", fill="FFFFF2CC")
         a.row[key] = r
         r += 1
+    # the value added per a worker by quarter: the seasonality of the estimate of 2026 (each period grows by the same rate)
+    ws[f"B{r}"] = "Добавленная стоимость на 1 работающего, тыс. руб./чел."
+    style_cell(ws, f"B{r}", align="left")
+    va_formulas = [f"=ROUND({fxq(fx_obj, 'va_emp', i)}*{a.a('va_emp')}/{fxq(fx_obj, 'va_emp', 3)},1)" for i in range(3)] \
+        + [f"={a.a('va_emp')}"]
+    for col, f in zip("CDEF", va_formulas):
+        ws[f"{col}{r}"] = f
+        style_cell(ws, f"{col}{r}", "0.0")
+    a.row["va_emp_q"] = r
+    r += 1
+    ws[f"B{r}"] = ("Квартальные значения чистой прибыли и добавленной стоимости на 1 работающего — расчётные: прибыль — в долях "
+                   "нарастающей прибыли от реализации плана (таблица 7.7), добавленная стоимость — по сезонности оценки 2026 года; "
+                   "год — по форме сх.")
+    ws[f"B{r}"].font = Font(name="Times New Roman", size=9, italic=True)
     for i, col in enumerate("CDEF"):  # the revenue per a worker follows the headcount: cumulative revenue / cumulative headcount
         ws[f"{col}{a.row['rev_emp_q']}"] = f"=SUM({','.join(ref(CALC_REV, f'{c}29') for c in CALC_MONTH_COL[: 3 * (i + 1)])})/1000/{col}{a.row['hc_q']}"
     r += 1
