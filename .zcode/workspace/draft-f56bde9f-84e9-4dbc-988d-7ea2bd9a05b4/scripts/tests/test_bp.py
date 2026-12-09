@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 import unittest
+from collections import defaultdict
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -64,7 +65,10 @@ class PureHelpers(unittest.TestCase):
         path = sources.va_emp_path(va26)
         self.assertEqual(round(path[3] * sources.HC_TOTAL_2027, 6), sources.VA_TOTAL_2027)  # the year × the headcount = the form
         self.assertEqual([round(b / a * 100, 1) for a, b in zip(va26, path)], [117.8, 117.9, 117.6, 117.8])  # one rate for every period
-        self.assertEqual((sources.MILK_2027_T, sources.COWS_2027, sources.MILK_YIELD_2027), (9371, 1180, 7942))  # 9 371 t / 1 180 cows
+        self.assertEqual((sources.form_value("milk_total", 2027), sources.form_value("milk_yield", 2027)), (9371, 7854))
+        # in МОЛОКО 19 the yield is the gross milk yield less the milk fed to the calves, per a cow: 7 854 kg as in the form
+        self.assertEqual(round((9371 - 103.2909) / 1180 * 1000), sources.form_value("milk_yield", 2027))
+        self.assertEqual((sources.form_value("adg", 2026), sources.form_value("feed_total", 2027)), (725, 14256))
 
     def test_text_columns_never_split_a_number(self):
         """The columns of the tables of the Word text: the width of the text; a numeric column holds its longest figure and the
@@ -181,19 +185,25 @@ class EndToEnd(unittest.TestCase):
         for key in ("rev", "cost", "profit", "net", "wage", "hc", "rev_emp", "va_emp", "va", "output", "pay_list", "taxes"):
             self.assertIn(key, facts["row"])
 
-    def test_yellow_sheets_are_not_edited(self):
-        """Every cell of a yellow (approved) sheet keeps its content and formula."""
+    def test_yellow_sheets_change_only_the_cells_of_the_form(self):
+        """The production programme (the yellow sheets) is brought to the form by bp/programme.py (the decision of the user of
+        2026-12-09): against the source file only the cells it returns differ — a dozen formulas of the gross milk yield by
+        month and the typed figures of the form. Every other cell of every yellow sheet is as it was."""
+        edits = self.registry["programme"]
         orig, built = load_workbook(SRC), load_workbook(self.build)
-        changed = []
+        changed = defaultdict(dict)
         for ws in orig.worksheets:
             if ws.sheet_properties.tabColor is None or str(ws.sheet_properties.tabColor.rgb) != YELLOW:
                 continue
             other = built[ws.title]
-            for row in ws.iter_rows():
-                for c in row:
-                    if c.value != other[c.coordinate].value:
-                        changed.append(f"{ws.title}!{c.coordinate}")
-        self.assertEqual(changed, [])
+            for r in range(1, max(ws.max_row, other.max_row) + 1):
+                for c in range(1, max(ws.max_column, other.max_column) + 1):
+                    if ws.cell(r, c).value != other.cell(r, c).value:
+                        changed[ws.title][other.cell(r, c).coordinate] = other.cell(r, c).value
+        self.assertEqual(dict(changed), edits)
+        self.assertEqual(sorted(edits), sorted(["МОЛОКО 19", "ПРИВЕС 18", "СВОД ПРОИЗВОДСТВО 20", "ЗАГОТОВКА  КОРМОВ КОРМОЕДИНИЦ",
+                                               "РАСТЕНИЕВОДСТВО 4"]))
+        self.assertEqual(len(edits["МОЛОКО 19"]), 12)  # the months of the plan only
 
     def test_summary_forms_have_no_external_or_error_formulas(self):
         import re
@@ -209,23 +219,27 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(ws["AB6"].value, "дек")
         self.assertEqual(ws["AC6"].value, "январь-декабрь")
 
-    def test_summary_forms_follow_the_form(self):
-        """The production indicators of the summary forms 6.8 / ТАБЛИЦА 13 are the figures of the form (надой, удой, привес, продажа
-        молока, кукуруза на силос, кормовые единицы); the quarters and the months keep the pattern of the programme sheets."""
+    def test_summary_forms_read_the_programme_sheets(self):
+        """The production rows of 6.8 / ТАБЛИЦА 13 keep the formulas of the source: they read the sheets of the production
+        programme, which bp/programme.py brings to the form. The feed units are the figures of the form; their half-year and
+        nine months follow the seasonal structure of the physical harvest."""
         from bp import summary
-        asm, wb = self.registry["asm"], load_workbook(self.build)
-        s68, t13 = wb[summary.S68], wb[summary.T13]
-        for r68, key in ((8, "milk_total"), (9, "milk_yield"), (13, "adg"), (14, "milk_sold"), (24, "corn_silage"), (35, "feed_total"),
-                         (36, "feed_head")):
+        asm, wb, src_wb = self.registry["asm"], load_workbook(self.build), load_workbook(SRC)
+        s68, t13, src = wb[summary.S68], wb[summary.T13], src_wb[summary.S68]
+        for addr in ("D8", "E8", "F8", "I8", "D9", "E9", "F9", "I9", "E13", "F13", "I13", "E14", "F14", "I14", "D24", "E24", "J8", "J9"):
+            self.assertEqual(s68[addr].value, src[addr].value, addr)  # the formulas of the source, untouched
+        for r, key in ((35, "feed_total"), (36, "feed_head")):
             row = asm["form_" + key]
-            self.assertEqual((s68[f"D{r68}"].value, s68[f"E{r68}"].value),
+            self.assertEqual((s68[f"D{r}"].value, s68[f"E{r}"].value),
                              (f"={ref(sources.ASM, f'$C${row}')}", f"={ref(sources.ASM, f'$D${row}')}"), key)
-        self.assertEqual(s68["F8"].value, f"=ROUND($E8*N({ref(summary.M19, 'K11')})/N({ref(summary.M19, 'K26')}),1)")
-        self.assertEqual(s68["I8"].value, "=E8")
+        self.assertEqual(s68["I35"].value, "=E35")
+        self.assertEqual(s68["G35"].value, f"=ROUND($E$35*({src['G35'].value[1:]})/SUM({q(summary.ZAKL)}!D4:D7),1)")
         self.assertEqual(s68["G36"].value, "=ROUND($E$36*G35/$E$35,1)")
-        self.assertEqual(t13["G12"].value, f"=$E12*N({ref(summary.M19, 'K8')})/N({ref(summary.M19, '$K$26')})")
-        self.assertEqual(t13["I12"].value, "=G12+H12")  # the cumulative columns still sum the months
-        self.assertEqual(t13["I18"].value, f"=$E18*N({ref(summary.P18, 'Y283')})/N({ref(summary.P18, '$Y$298')})")
+        for addr in ("E12", "G12", "I12", "E13", "E18", "E19"):  # the plan columns: the formulas of the source
+            self.assertEqual(t13[addr].value, src_wb[summary.T13][addr].value, addr)
+        self.assertEqual(t13["D25"].value, f"={ref(summary.R4, 'C19')}+{ref(summary.R4, 'C38')}")  # the estimate instead of 1 175
+        self.assertEqual(t13["AB19"].value, f"={ref(summary.M19, 'O24')}")  # December = the sales of December in table 19
+        self.assertEqual(t13["D12"].value, f"={ref(summary.M19, 'J26')}")  # the estimate of 2026 instead of the stale typed 8 668
         for r in summary.NO_PLAN_ROWS:
             self.assertEqual(wb[summary.VP][f"L{r}"].value, "х")
 
@@ -578,8 +592,7 @@ class EndToEnd(unittest.TestCase):
                             for i, it in enumerate(registry_items)))  # the registry repeats the text of the justified row
         self.assertIn("IF(OR(NOT(ISNUMBER(D", ws[f"F{just['rows']['revenue']}"].value)
         self.assertIn(q(summary.S68), ws[f"D{just['rows']['revenue']}"].value)
-        self.assertIn("709", justify.KNOWN[(justify.S20, 7)])  # the stale estimate of the programme sheet: reported, not corrected
-        self.assertIn("9 020,74", justify.KNOWN[(justify.M19, 26)])  # the yield of the programme sheet against the form: to be re-agreed
+        self.assertEqual(len(justify.KNOWN), 2)  # the programme sheets follow the form now: two defects of formulas remain
         self.assertIn(justify._ranges([8, 9, 10, 25, 26]), "8–10, 25–26")
         self.assertEqual((wb["ПРИБЫЛЬ 54"]["I4"].value, wb["ТРУД 37"]["I5"].value), ("2027 к 2026, %", "2027 к 2026, %"))
         self.assertTrue(wb["ПРИБЫЛЬ 54"]["I6"].value.startswith("=IF(OR(N("))
@@ -613,8 +626,7 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue(all(t and "None" not in t and "#VALUE" not in t for t in texts))
         self.assertTrue(texts[0].startswith("Прирост +1\u00a0388,0 тыс. руб. (+8,5 %): молоко +1\u00a0339,4"), texts[0])
         self.assertTrue(all(len(t["cols"]) == 6 for t in tables if len(t["cols"]) != 7))  # the section explained by a paragraph
-        self.assertEqual(len(doc["notes"]["items"]), 5)  # the cells of one sheet with one reason make a single note
-        self.assertTrue(doc["notes"]["items"][3].startswith("МОЛОКО 19!M8–26: "), doc["notes"]["items"][3])
+        self.assertEqual(len(doc["notes"]["items"]), 2)  # the programme sheets follow the form now: two defects of formulas remain
         # the main workbook after the split: the sheets of the source, the values equal to the recalculated model
         main_raw, main_recalc = TMP / "main_raw.xlsx", TMP / "main_recalc.xlsx"
         res = subprocess.run([PY, "-I", str(ROOT / "scripts" / "split_workbook.py"), str(self.build), str(recalc), str(SRC),

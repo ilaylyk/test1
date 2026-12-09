@@ -123,20 +123,30 @@ FACT_ROWS = [
     ("Амортизация", "depr", 3791, "тыс. руб.", "План 2026: 3 791"),
     ("Валовая продукция в действующих ценах", "vp_cur", 27448, "тыс. руб.", "ТАБЛИЦА 13, оценка 2026 (проект файла)"),
 ]
-# the production indicators of the form that the summary forms 6.8 and ТАБЛИЦА 13 follow: (key, label, 2026 estimate, 2027
-# plan, unit, format). The detail sheets of the production programme keep their own figures (the form is the base of the plan).
-MILK_2027_T, COWS_2027 = 9371, 1180  # the form: the gross milk yield of the plan and the cows
-# the form holds 7 854 kg (+5,8 %) against +7,0 % of the gross yield; by the customer's decision the yield follows the gross yield
-MILK_YIELD_2027 = round(MILK_2027_T * 1000 / COWS_2027)
+# the production indicators of the form (лист «ТЭП (2)»): (key, label, 2026 estimate, 2027 plan, unit, format). They are the
+# targets of the production programme: bp/programme.py brings the yellow sheets to them, the summary forms read the sheets.
 FORM_ROWS = [
-    ("milk_total", "Валовый надой молока", 8758, MILK_2027_T, "тонн", "#,##0"),
-    ("milk_yield", "Удой на 1 фуражную корову", 7426, MILK_YIELD_2027, "кг", "#,##0"),
+    ("milk_total", "Валовый надой молока", 8758, 9371, "тонн", "#,##0"),
+    # in МОЛОКО 19 the yield is the gross milk yield less the milk fed to the calves, per a cow:
+    # (9 371 − 103,3) т / 1 180 коров = 7 854 kg — the figure of the form
+    ("milk_yield", "Удой на 1 фуражную корову", 7426, 7854, "кг", "#,##0"),
     ("adg", "Среднесуточный привес КРС", 725, 790, "грамм", "#,##0"),
     ("milk_sold", "Реализация молока (физический вес)", 8148, 8808, "тонн", "#,##0"),
     ("corn_silage", "Площадь под кукурузу на силос и зелёный корм", 725, 675, "га", "#,##0"),
     ("feed_total", "Заготовлено травяных кормов", 9177, 14256, "тонн к. ед.", "#,##0"),
     ("feed_head", "Кормов на 1 условную голову", 62.8, 63.8, "ц к. ед.", "0.0"),
 ]
+AGRO_2026 = 4434  # the agricultural land of the estimate of 2026 (the form), га — the same as in the plan of 2027
+
+
+def form_value(key: str, year: int):
+    """A figure of the form by the key of FORM_ROWS: year 2026 (the estimate) or 2027 (the plan)."""
+    return next(v26 if year == 2026 else v27 for k, _, v26, v27, *_ in FORM_ROWS if k == key)
+
+
+def fact_value(key: str):
+    return next(v for _, k, v, *_ in FACT_ROWS if k == key)
+
 # quarterly (cumulative) 2026 estimate: Q1, H1, 9M, year
 FACT_Q = {
     "rev": (3292, 6945, 13252, 16387), "cost": (2957, 6195, 11557, 14532), "profit": (6, 55, 368, 365),

@@ -12,7 +12,7 @@ from openpyxl import load_workbook
 sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # the isolated mode (-I) does not add the script directory
 from bp.justify import KNOWN, NBSP, PH, Values, render_text  # noqa: E402
-from bp.sources import HC_2027, HC_Q_CUM, HC_TOTAL_2027, NET_PATH_CELLS, VA_TOTAL_2027, calibrate_wages, net_path, va_emp_path  # noqa: E402
+from bp.sources import HC_2027, HC_Q_CUM, HC_TOTAL_2027, NET_PATH_CELLS, VA_TOTAL_2027, calibrate_wages, fact_value, net_path, va_emp_path  # noqa: E402
 
 ERRORS = ("#DIV/0!", "#REF!", "#VALUE!", "#NAME?", "#N/A", "#NUM!", "#NULL!", "Err:")
 FUND27 = sum(h * w for h, w in zip(HC_2027, calibrate_wages())) / 1000  # the payroll fund of the staff of 2027, thousand rubles
@@ -40,7 +40,7 @@ BUILT = (REV75, COST74, FIN76, PLAN77, ASM, FACT, "ВЫРУЧКА 2027", "СЕБ
 TMV = ("G", "H", "J", "L", "N", "P", "R", "T", "V", "X", "Z", "AB")  # the months of ТАБЛИЦА 13
 REV, COST, VAT, PROFIT = 17775.03, 15617.81, 1616.54, 540.68  # the totals of the model (thousand rubles; the form: 17 775 / 15 618 / 541)
 # the figures of the form (лист «ТЭП (2)») against the summary form 6.8: the row -> (the estimate of 2026, the plan of 2027)
-FORM_68 = {6: (3794, 3974), 7: (1180, 1180), 8: (8758, 9371), 9: (7426, 7942), 12: (684.0, 776.9), 13: (725, 790), 14: (8148, 8808),
+FORM_68 = {6: (3794, 3974), 7: (1180, 1180), 8: (8758, 9371), 9: (7426, 7854), 12: (684.0, 776.9), 13: (725, 790), 14: (8148, 8808),
            15: (638.7, 693.2), 17: (840, 900), 18: (400, 400), 21: (400, 500), 24: (725, 675), 26: (50.7, 54.4), 29: (292.9, 284.0),
            35: (9177, 14256), 36: (62.8, 63.8), 40: (22421.43, 23094.07), 41: (154, 172), 43: (16387, REV), 45: (14897, 16159),
            46: (14532, COST), 47: (365, PROFIT), 49: (2.5, 3.5), 50: (94, 304.0), 51: (154, 172), 52: (2972.6, 3264.0),
@@ -138,7 +138,7 @@ def main() -> None:
     for key, exp in (("net_total", net_q[3]), ("va_emp", VA_TOTAL_2027 / HC_TOTAL_2027), ("help_total", 13664),
                      ("vp_comp", 23094.07), ("vp_comp_crop", 8895.03), ("vp_comp_liv", 14199.04)):
         check(f"допущение {key} (форма сх)", v(ASM, f"C{asm[key]}"), exp, 0.01)
-    for key, exp in ((("form_" + k), exp) for k, exp in (("milk_total", 9371), ("milk_yield", 7942), ("adg", 790), ("milk_sold", 8808),
+    for key, exp in ((("form_" + k), exp) for k, exp in (("milk_total", 9371), ("milk_yield", 7854), ("adg", 790), ("milk_sold", 8808),
                                                         ("corn_silage", 675), ("feed_total", 14256), ("feed_head", 63.8))):
         check(f"допущение {key}: план 2027 (форма сх)", v(ASM, f"D{asm[key]}"), exp, 0.001)
     show("индексы сопоставимых цен 2027: растениеводство / животноводство", [v(ASM, f"C{asm[k]}") for k in ("vp_idx_crop", "vp_idx_liv")])
@@ -237,6 +237,29 @@ def main() -> None:
             # a rate / a decimal figure — 0,06; an integer of the form (rounded in it) — 1,0; a total of the model — 0,5
             tol = 0.06 if abs(exp) < 1000 and isinstance(exp, float) and exp != int(exp) else 1.0 if isinstance(exp, int) else 0.5
             check(f"6.8!{col}{r} {str(name)[:46].strip()}", v(S68, f"{col}{r}"), exp, tol)
+    lines.append("--- Жёлтые листы производственной программы против формы сх (пересчёт bp/programme.py)")
+    M19, P18, S20, ZAKL, R4Y = ("МОЛОКО 19", "ПРИВЕС 18", "СВОД ПРОИЗВОДСТВО 20", "ЗАГОТОВКА  КОРМОВ КОРМОЕДИНИЦ", "РАСТЕНИЕВОДСТВО 4")
+    for label, cell, exp, tol in (("валовый надой 2027, т", "K26", FORM_68[8][1], 0.01), ("удой 2027, кг (надой за вычетом выпойки)", "G26", FORM_68[9][1], 0.05),
+                                  ("реализация молока 2027, т", "O26", FORM_68[14][1], 0.01), ("оценка 2026: надой, т", "J26", FORM_68[8][0], 0.01),
+                                  ("оценка 2026: удой, кг", "F26", FORM_68[9][0], 0.01)):
+        check(f"МОЛОКО 19!{cell} {label}", v(M19, cell), exp, tol)
+    for r, col in zip((8, 9, 10, 12, 13, 14, 17, 18, 19, 22, 23, 24), ("C", "D", "F", "H", "J", "L", "N", "P", "R", "T", "V", "X")):
+        check(f"МОЛОКО 19!O{r} реализация за месяц = план реализации по видам (физический вес)", v(M19, f"O{r}"),
+              round(v("ВЫРУЧКА 2027", f"{col}5")), 0.01)
+    for addr, exp, tol in (("X300", 790, 0.01), ("Z300", 7769, 0.01)):  # the daily gain of the form; the gain of the movement of the herd
+        check(f"ПРИВЕС 18!{addr}", v(P18, addr), exp, tol)
+    for label, cell, exp, tol in (("удой 2027, кг", "D6", FORM_68[9][1], 0.05), ("среднесуточный привес 2027, г", "D7", 790, 0.01),
+                                  ("оценка 2026: удой, кг", "C6", 7426, 0.01), ("оценка 2026: привес, г", "C7", 725, 0.01),
+                                  ("оценка 2026: привес КРС, г", "C8", 725, 0.01), ("привес 2027 к оценке 2026, % (форма: 108,97)", "E7", 108.97, 0.05),
+                                  ("оценка 2026: поголовье на 100 га при 4 434 га", "C13", 86, 0.01),
+                                  ("молоко 2027, т", "E22", 9371, 0.01), ("оценка 2026: молоко, т", "D22", 8758, 0.01),
+                                  ("оценка 2026: продукция выращивания, т", "D21", fact_value("grow"), 0.01)):
+        check(f"СВОД ПРОИЗВОДСТВО 20!{cell} {label}", v(S20, cell), exp, tol)
+    check("ЗАГОТОВКА КОРМОВ КОРМОЕДИНИЦ!D10 травяные корма = форма", v(ZAKL, "D10"), FORM_68[35][1], 0.01)
+    check("ЗАГОТОВКА КОРМОВ КОРМОЕДИНИЦ!D12 на условную голову = форма", v(ZAKL, "D12"), FORM_68[36][1], 0.06)
+    for addr, exp, tol in (("C38", 725, 0.01), ("D38", 292.9, 0.06), ("C67", 725, 0.01), ("H38", 675, 0.01)):
+        check(f"РАСТЕНИЕВОДСТВО 4!{addr} кукуруза на силос", v(R4Y, addr), exp, tol)
+
     for addr in ("F43", "G43", "H43", "I43", "F47", "G47", "H47", "F50", "G50", "H50", "F53", "G53", "H53", "I53",
                  "E38", "F38", "G38", "H38", "E40", "F40", "G40", "H40", "F60", "G60", "H60", "E48"):
         show(f"6.8!{addr}", v(S68, addr))

@@ -10,13 +10,7 @@ from .sources import fx
 
 S68, T13, VP = "ОСНОВНЫЕ ПОКАЗАТЕЛИ 6.8", "ТАБЛИЦА 13", "ВП2026"
 R4, M19, P16, P17, S20 = "РАСТЕНИЕВОДСТВО 4", "МОЛОКО 19", "ПОГОЛОВЬЕ 16", "ПРИПЛОД 17", "СВОД ПРОИЗВОДСТВО 20"
-P18, ZAKL = "ПРИВЕС 18", "ЗАГОТОВКА  КОРМОВ КОРМОЕДИНИЦ"
-# the production indicators of the form (the annual figures of the summary forms): row -> (key, sheet of the programme, cell of the
-# year, cells of the quarters / of the pattern of the months). The quarters and the months keep the pattern of the programme.
-FORM_ROWS_68 = {8: ("milk_total", M19, "K26", ("K11", "K16", "K21")), 9: ("milk_yield", M19, "G26", ("G11", "G16", "G21")),
-                13: ("adg", P18, "X300", ("X285", "X290", "X295")), 14: ("milk_sold", M19, "O26", ("O11", "O16", "O21"))}
-FORM_ROWS_13 = {12: ("milk_total", M19, "$K$26"), 13: ("milk_yield", M19, "$G$26"), 18: ("adg", P18, "$Y$298"),
-                19: ("milk_sold", M19, "$O$26")}
+ZAKL = "ЗАГОТОВКА  КОРМОВ КОРМОЕДИНИЦ"
 VP_SRC_SHEET = "ДЕКАБРЬ ожидаемое"  # the expected gross output of the branch: December and January–December on one sheet
 VP_LIV, VP_CROPS = (9, 10), tuple(range(14, 39))  # the products of ВП2026 by industry (the sums stand below / between them)
 VP_OTHER_SHARE = 0.016  # the other production of livestock: the share of the expected gross output of the branch
@@ -69,19 +63,16 @@ def build_68(wb, a, fx_obj):
     line(38, fx(fx_obj, "vp_cur"), "=" + _cum(a, "vp_cur_m", 3),
          ["=" + _cum(a, "vp_cur_m", qi) for qi in range(4)])
     line(40, ref(VP, "I40"), ref(VP, "K40"), [f"=ROUND($E$40*{c}38/$E$38,1)" for c in "FGH"] + ["=E40"])
-    # the production indicators of the form: the years are its figures, the quarters keep the pattern of the programme sheets
-    for r, (key, sheet, year_cell, cells) in FORM_ROWS_68.items():
-        quarters = [f"=ROUND($E{r}*N({ref(sheet, c)})/N({ref(sheet, year_cell)}),1)" for c in cells]
-        line(r, a.f(key, 2026), a.f(key, 2027), quarters + [f"=E{r}"], "0" if r == 13 else "0.0")
-    for col in "DE":  # the area under corn for silage: the estimate of the branch file (775 ha) differs from the form (725 ha)
-        fml(ws, f"{col}24", a.f("corn_silage", 2026 if col == "D" else 2027), f"{col}24", "0")
-    for r, key, fmt in ((35, "feed_total", "0"), (36, "feed_head", "0.0")):  # feed units: the figures of the form
+    # the production rows 6–34 keep the formulas of the source: they read the sheets of the production programme, which
+    # bp/programme.py has brought to the form (the plan of 2027 and the estimate of 2026). The feed units are the figures of
+    # the form: the 2026 estimate is typed there (the source kept 8 660 / 31,9), the plan is on the feed harvest sheet
+    for r, key, fmt in ((35, "feed_total", "0"), (36, "feed_head", "0.0")):
         fml(ws, f"D{r}", a.f(key, 2026), f"D{r}", fmt)
         fml(ws, f"E{r}", a.f(key, 2027), f"E{r}", fmt)
         fml(ws, f"I{r}", f"=E{r}", f"I{r}", fmt)
-    for col in "GH":  # the half-year and the nine months: the structure of the draft formulas at the level of the form
+    for col in "GH":  # the half-year and the nine months: the seasonal structure of the draft formulas (the physical harvest)
         body = ws[f"{col}35"].value
-        fml(ws, f"{col}35", f"=ROUND($E$35*({body[1:]})/N({ref(ZAKL, 'D10')}),1)", f"{col}35", "0")
+        fml(ws, f"{col}35", f"=ROUND($E$35*({body[1:]})/SUM({q(ZAKL)}!D4:D7),1)", f"{col}35", "0")
         fml(ws, f"{col}36", f"=ROUND($E$36*{col}35/$E$35,1)", f"{col}36", "0.0")
     # labour and financial indicators: 2026 estimate / 2027 plan / quarters of ТРУД 37 and ПРИБЫЛЬ 54
     for r, src in ROWS_68.items():
@@ -181,14 +172,15 @@ def build_vp(wb, a, fx_obj, vp_path):
 def build_13(wb, a, fx_obj):
     ws = wb[T13]
     clear_block(ws, 1, "AD", 121, "BB")  # obsolete scratch to the right of the table (contains #REF! formulas)
-    # 2026 estimate of the production block: the 2026 columns of the production sheets (same basis as the 2027 plan)
+    # 2026 estimate of the production block: the 2026 columns of the production sheets (same basis as the 2027 plan; the
+    # sheets are brought to the form by bp/programme.py)
     prod_2026 = {
         9: f"={ref(P16, 'C7')}", 11: f"={ref(P16, 'K7')}", 12: f"={ref(M19, 'J26')}", 13: f"={ref(M19, 'F26')}",
         14: f"=ROUND({ref(S20, 'D23')}/{ref(S20, 'D22')}*3.6,2)", 15: f"={ref(P17, 'M24')}",
         16: f"={fx(fx_obj, 'gain')}", 17: f"={fx(fx_obj, 'grow')}", 18: f"={fx(fx_obj, 'adg')}",
         19: f"={fx(fx_obj, 'milk_sold')}", 20: f"={fx(fx_obj, 'meat_sold')}",
         22: f"={ref(R4, 'C6')}", 23: f"={ref(R4, 'C23')}", 24: f"={ref(R4, 'C21')}",
-        25: f"={ref(R4, 'C19')}+{a.f('corn_silage', 2026)}", 26: f"={ref(R4, 'C32')}", 27: f"={ref(R4, 'C27')}",
+        25: f"={ref(R4, 'C19')}+{ref(R4, 'C38')}", 26: f"={ref(R4, 'C32')}", 27: f"={ref(R4, 'C27')}",
         28: f"={ref(R4, 'D6')}", 29: f"={ref(R4, 'D23')}", 30: f"={ref(R4, 'C32')}", 31: f"={ref(R4, 'D27')}",
         32: f"={ref(R4, 'D19')}", 33: f"={ref(R4, 'D38')}",
         34: f"={ref(R4, 'E6')}", 35: f"={ref(R4, 'E23')}", 36: f"={ref(R4, 'E19')}",
@@ -201,14 +193,7 @@ def build_13(wb, a, fx_obj):
     fml(ws, "AB19", ref(M19, "O24"), "AB20", "0.0")
     for r in prod_2026:
         fml(ws, f"F{r}", f'=IF(OR(N(D{r})<=0,N(E{r})<=0),"х",ROUND(E{r}/D{r}*100,1))', f"F{r}", "0.0")
-    # the production indicators of the form: the years are its figures, the months keep the pattern of the programme sheets
-    for r, (key, sheet, annual) in FORM_ROWS_13.items():
-        for col, year in (("D", 2026), ("E", 2027)):
-            fml(ws, f"{col}{r}", a.f(key, year), f"{col}{r}", "0.0")
-        for c in TM + TC[1:]:
-            f = ws[f"{c}{r}"].value
-            if isinstance(f, str) and f.startswith("=") and "!" in f:
-                ws[f"{c}{r}"] = f"=$E{r}*N({f[1:]})/N({ref(sheet, annual)})"
+    # the plan columns of the production rows keep the formulas of the source: they read the sheets of the programme
 
     # header of the last two columns (December, year): the look of the neighbouring header cells
     for tl, tpl, text in (("AB6", "Z6", "дек"), ("AC6", "AA6", "январь-декабрь"), ("AB42", "Z42", "=AB6"), ("AC42", "AA42", "=AC6"),

@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from openpyxl import load_workbook
 
-from bp import cash, core, crops, justify, labor, livestock, misc, mz, sources, summary
+from bp import cash, core, crops, justify, labor, livestock, misc, mz, programme, sources, summary
 from bp.common import drop_unused_links, external_cells, freeze_external, freeze_refs
 
 # sheets built by this script (their layout and meaning are those of the plan of 2027)
@@ -34,6 +34,7 @@ def main() -> None:
         sys.exit(f"the expected gross output of 2026 is not found: {vp_file}")
     wb = load_workbook(src)
     external_left = crops.relink(wb)  # references to the workbooks of previous years -> sheets of this workbook
+    programme_edits = programme.recalc(wb)  # the yellow sheets follow the form: the plan of 2027 and the estimate of 2026
     sources.build_calculator(wb, calc)
     fx_obj = sources.build_facts(wb)
     a = sources.build_assumptions(wb, fx_obj)
@@ -89,6 +90,7 @@ def main() -> None:
     wb.save(out)
     registry = {
         "asm": a.row,
+        "programme": programme_edits,
         "facts": {"row": fx_obj.row, "qrow": fx_obj.qrow, "by_product": fx_obj.by_product,
                   "bridge": fx_obj.bridge, "month": fx_obj.month},
         "zp": zp_rows,
