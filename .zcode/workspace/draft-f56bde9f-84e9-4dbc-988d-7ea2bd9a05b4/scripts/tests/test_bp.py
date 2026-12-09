@@ -3,6 +3,7 @@
 run: python -I -m unittest discover -s scripts/tests -t .
 """
 import json
+import re
 import subprocess
 import sys
 import unittest
@@ -700,6 +701,61 @@ class EndToEnd(unittest.TestCase):
             self.assertIn("Обоснование темпов роста", xml)
             self.assertIn('w:orient="landscape"', xml)
             self.assertEqual(xml.count("w:tblHeader"), xml.count("<w:tbl>") - 1)  # every table but the signatures repeats its header
+        postcheck = Path.home() / ".zcode/cli/plugins/cache/zcode-plugins-official/documents/0.2.10/skills/docx/scripts/postcheck.py"
+        if postcheck.exists():
+            res = subprocess.run([PY, str(postcheck), str(out)], capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(res.returncode, 0, (res.stdout + res.stderr)[-800:])
+
+    def test_word_speech_fits_two_pages(self):
+        """The speech for the defence (bp/speech.py): every figure is read from the recalculated model and keeps its unit
+        on the same line, no broken template, no word about side files; set in Word by speech.js it takes two pages at
+        most (LibreOffice lays it out); the skill's postcheck accepts the document."""
+        import shutil
+        import zipfile
+        import recalc
+        from bp.speech import CLOSE, LIMIT_WORDS, OPEN, speech
+        recalc_xlsx = TMP / "build_recalc.xlsx"
+        if not recalc_xlsx.exists():
+            self.skipTest("the recalculation is made by test_control_figures_after_recalculation")
+        doc = speech(load_workbook(recalc_xlsx, data_only=True))
+        parts = [part for block in doc["blocks"] for part in block["parts"]]
+        self.assertLessEqual(doc["words"], LIMIT_WORDS)
+        self.assertEqual([p.count(OPEN) for p in parts], [p.count(CLOSE) for p in parts])
+        joined = " ".join(parts)
+        unmarked = joined.replace(OPEN, "").replace(CLOSE, "")  # the marks cut a figure from its unit in the source text
+        plain = unmarked.replace("\u00a0", " ")
+        for broken in ("{", "}", "None", "nan", "..", "тыс. руб. тыс. руб."):
+            self.assertNotIn(broken, plain, broken)
+        for figure in ("17\u00a0775,0\u00a0тыс.\u00a0руб.", "9\u00a0371\u00a0т", "7\u00a0854\u00a0кг", "304\u00a0тыс.\u00a0руб."):
+            self.assertIn(figure, unmarked, figure)  # the figures of form 6.8: a figure and its unit are not split
+        for word in ("калькулятор", "утверждённ", "утвержженн", "презентац", "техническ"):
+            self.assertNotIn(word, plain.lower(), word)
+        node = shutil.which("node")
+        pdfinfo = Path.home() / ".zcode" / "preinstalled-tools" / "production" / "bin" / "pdfinfo.exe"
+        if not node or not (ROOT / "scripts" / "docx" / "node_modules" / "docx").exists():
+            self.skipTest("node or the docx package is not installed")
+        if not recalc.LAUNCHER.exists() or not pdfinfo.exists():
+            self.skipTest("LibreOffice or pdfinfo is not installed")
+        content, out = TMP / "speech_content.json", TMP / "speech.docx"
+        res = subprocess.run([PY, "-I", str(ROOT / "scripts" / "speech_doc.py"), str(recalc_xlsx), str(content)], capture_output=True)
+        self.assertEqual(res.returncode, 0, (res.stdout + res.stderr).decode("utf-8", "replace")[-800:])
+        res = subprocess.run([node, str(ROOT / "scripts" / "docx" / "speech.js"), str(content), str(out)], capture_output=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        with zipfile.ZipFile(out) as z:
+            xml = z.read("word/document.xml").decode("utf-8")
+        self.assertNotIn(OPEN, xml)  # the marks are gone; in bold: every marked figure, every heading, the title
+        self.assertEqual(xml.count("<w:b/>"), sum(p.count(OPEN) for p in parts) + len(doc["blocks"]) + 1)
+        self.assertNotIn('w:orient="landscape"', xml)
+        pdf = TMP / "speech_pdf"
+        pdf.mkdir(exist_ok=True)
+        for old in pdf.glob("speech.pdf"):
+            old.unlink()
+        res = subprocess.run([PY, "-X", "utf8", str(recalc.LAUNCHER), "run", "--", "--convert-to", "pdf", "--outdir", str(pdf),
+                              str(out)], capture_output=True, timeout=300)
+        info = subprocess.run([str(pdfinfo), str(pdf / "speech.pdf")], capture_output=True)
+        pages = re.search(rb"Pages:\s+(\d+)", info.stdout)
+        self.assertIsNotNone(pages, ((res.stdout + res.stderr).decode("utf-8", "replace") + info.stdout.decode("utf-8", "replace"))[-800:])
+        self.assertLessEqual(int(pages.group(1)), 2, "the speech is written for two pages")
         postcheck = Path.home() / ".zcode/cli/plugins/cache/zcode-plugins-official/documents/0.2.10/skills/docx/scripts/postcheck.py"
         if postcheck.exists():
             res = subprocess.run([PY, str(postcheck), str(out)], capture_output=True, text=True, encoding="utf-8")
