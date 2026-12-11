@@ -236,7 +236,14 @@ function renderPlan(plan, { agreed } = {}) {
     }),
   );
 
+  // File properties: viewers and Word show them instead of guessing from the first heading.
   const doc = new Document({
+    title: plan.title,
+    subject: "План идеологической работы",
+    creator: plan.branch,
+    lastModifiedBy: plan.branch,
+    description: "",
+    keywords: "",
     styles: {
       default: {
         document: {

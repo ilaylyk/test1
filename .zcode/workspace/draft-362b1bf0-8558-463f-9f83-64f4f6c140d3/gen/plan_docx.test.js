@@ -6,10 +6,13 @@ const { strFromU8, unzipSync } = require("fflate");
 const { buildPlan } = require("./plan_content");
 const { COLUMNS, TEXT_WIDTH, planToBuffer } = require("./plan_docx");
 
-/** document.xml taken out of the packed file, i.e. exactly what is written to disk. */
+/** The packed plan unzipped, i.e. exactly the parts that are written to disk. */
+async function packedParts(plan, options) {
+  return unzipSync(new Uint8Array(await planToBuffer(plan, options)));
+}
+
 async function documentXml(plan, options) {
-  const files = unzipSync(new Uint8Array(await planToBuffer(plan, options)));
-  return strFromU8(files["word/document.xml"]);
+  return strFromU8((await packedParts(plan, options))["word/document.xml"]);
 }
 
 /** The same XML reduced to visible text, so the reading order can be asserted. */
@@ -49,4 +52,11 @@ test("every section with rows is rendered as a table with a repeating header", a
   const tables = plan.sections.filter((section) => section.rows.length > 0).length;
   assert.equal((xml.match(/<w:tbl>/g) || []).length, tables + 1, "one table per section plus the stamp table");
   assert.equal((xml.match(/<w:tblHeader\/>/g) || []).length, tables);
+});
+
+test("file properties carry the real title, not the defaults of the library", async () => {
+  const core = strFromU8((await packedParts(buildPlan(2027)))["docProps/core.xml"]);
+  assert.match(core, /<dc:title>ПЛАН идеологической работы филиала «Бубны» УП «МИНГАЗ» на 2027 год<\/dc:title>/);
+  assert.match(core, /<dc:creator>филиал «Бубны» УП «МИНГАЗ»<\/dc:creator>/);
+  assert.doesNotMatch(core, /docx|Un-named|undefined/);
 });
