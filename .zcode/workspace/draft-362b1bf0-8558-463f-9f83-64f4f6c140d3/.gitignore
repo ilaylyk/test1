@@ -1,0 +1,5 @@
+gen/node_modules/
+in/
+out/
+__pycache__/
+*.pyc
