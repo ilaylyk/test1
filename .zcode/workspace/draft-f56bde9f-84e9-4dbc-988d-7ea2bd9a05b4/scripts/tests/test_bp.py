@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from bp import sources  # noqa: E402
 from bp import summary  # noqa: E402
 from bp.common import q, ref  # noqa: E402
+import hc_scenarios as hc  # noqa: E402
 import split_workbook  # noqa: E402
 
 SRC = ROOT / "inputs" / "bp2027.xlsx"
@@ -31,32 +32,77 @@ YELLOW = "FFFFFFCC"
 
 
 class PureHelpers(unittest.TestCase):
-    def test_calibrated_wages_hit_quarterly_targets(self):
-        wages = sources.calibrate_wages()
+    def _check_wages(self, hc):
+        wages = sources.calibrate_wages(hc)
         self.assertEqual(len(wages), 12)
         fund = 0.0
-        hc = 0.0
+        count = 0.0
         targets = iter(sources.WAGE_TARGET_CUM)
         for i, w in enumerate(wages):
-            fund += sources.HC_2027[i] * w / 1000
-            hc += sources.HC_2027[i]
+            fund += hc[i] * w / 1000
+            count += hc[i]
             if i % 3 == 2:
-                self.assertAlmostEqual(fund / hc * 1000, next(targets), delta=0.5)
+                self.assertAlmostEqual(fund / count * 1000, next(targets), delta=0.5)
+
+    def test_calibrated_wages_hit_quarterly_targets(self):
+        self._check_wages(sources.HC_2027)
+        self.assertAlmostEqual(sources.payroll_fund(sources.HC_2027), 6462.7, delta=0.1)
+
+    def test_calibrated_wages_follow_any_headcount_path(self):
+        """The wages are calibrated to the same quarterly targets whatever the headcount path is: the fund is proportional to it."""
+        for total in (154.0, 160.0, 172.0, 180.0):
+            hc = sources.headcount_path(total)
+            self.assertAlmostEqual(sum(hc) / 12, total, delta=0.001)
+            self._check_wages(hc)
+            self.assertAlmostEqual(sources.payroll_fund(hc) / sources.payroll_fund(), total / sources.HC_TOTAL_2027, delta=0.002)
 
     def test_monthly_investments_sum_to_the_control_total(self):
         self.assertAlmostEqual(sum(sources.INVEST_MONTH), 12412.0, delta=0.001)
 
     def test_headcount_quarterly_averages(self):
-        """The average headcount of 2027 is the figure of the form (172): the monthly path is the shape of the previous path
-        (181,7 on the average) scaled to it; the quarterly averages are the means of the months."""
-        self.assertEqual(sources.HC_TOTAL_2027, 172)
-        self.assertAlmostEqual(sum(sources.HC_2027) / 12, 172, delta=0.001)
+        """The average headcount of 2027 is the revised figure (165; the form of 08.12.2026 held 172): the monthly path is the
+        shape of the previous path (181,7 on the average) scaled to it; the quarterly averages are the means of the months."""
+        self.assertEqual(sources.HC_TOTAL_2027, 165)
+        self.assertAlmostEqual(sum(sources.HC_2027) / 12, sources.HC_TOTAL_2027, delta=0.001)
         for qi, expected in enumerate(sources.HC_Q_CUM):
             months = sources.HC_2027[: 3 * (qi + 1)]
             self.assertEqual(round(sum(months) / len(months), 1), expected)
-        scale = 172 * 12 / sum(sources.HC_PATH)
+        scale = sources.HC_TOTAL_2027 * 12 / sum(sources.HC_PATH)
         for month, presentation in zip(sources.HC_2027[:-1], sources.HC_PATH[:-1]):  # the last month takes the rounding residue
             self.assertAlmostEqual(month / presentation, scale, delta=0.001)
+
+    def test_headcount_revision_keeps_the_revenue_per_worker_above_2026(self):
+        """The condition of the approval (the leading economist of the branch, 13.12.2026): the revenue per a worker of 2027 is
+        not below the estimate of 2026 with a margin — the form of 08.12.2026 failed it (98,4 %); the path starts at the actual
+        level of October–November 2026 and keeps the seasonal hiring."""
+        self.assertEqual((sources.HC_FORM_2027, round(sources.rev_emp_rate(sources.HC_FORM_2027), 1)), (172, 98.4))
+        self.assertEqual(sources.headcount_path(sources.HC_FORM_2027)[0], 166.3)  # «вряд ли стартанёт с 166,3 человек»
+        self.assertGreaterEqual(sources.rev_emp_rate(sources.HC_TOTAL_2027), sources.REV_EMP_MIN * 100)
+        self.assertLess(sources.HC_TOTAL_2027, hc.max_headcount())
+        self.assertEqual(round(sources.rev_emp_rate(sources.HC_TOTAL_2027), 1), 102.6)
+        jan, top = sources.HC_2027[0], max(sources.HC_2027)
+        self.assertLessEqual(abs(jan - 160.5), 1.5)  # about the monthly level of October–November 2026 by the figure of 154,7
+        self.assertEqual((sources.HC_2027.index(top), round(top - jan, 1)), (8, 8.2))  # September: +8,2 to January
+        # the value added of the form stays; its part per a worker grows with the cut
+        self.assertEqual(round(sources.VA_TOTAL_2027 / sources.HC_TOTAL_2027 * sources.HC_TOTAL_2027), 4780)
+        self.assertGreater(sources.VA_TOTAL_2027 / sources.HC_TOTAL_2027, sources.VA_TOTAL_2027 / sources.HC_FORM_2027)
+
+    def test_scenario_table(self):
+        """scripts/hc_scenarios.py: the form of 08.12.2026 reproduces the figures of the economist; a lower headcount raises the
+        revenue per a worker and lowers the payroll; the thresholds are the inverse of the rate."""
+        form, plan = hc.scenario(sources.HC_FORM_2027), hc.scenario(sources.HC_TOTAL_2027)
+        self.assertEqual((form["jan"], form["dec"], round(form["rev_emp"], 1)), (166.3, 173.8, 103.3))
+        self.assertEqual((round(form["rev_emp_rate"], 1), round(form["hc_rate"], 1), round(form["labour_delta"], 1)), (98.4, 111.7, 0.0))
+        self.assertEqual((round(plan["rev_emp_rate"], 1), round(plan["hc_rate"], 1), round(plan["fund"], 1)), (102.6, 107.1, 6462.7))
+        self.assertEqual((round(plan["jan"], 1), round(plan["rev_emp_rate_actual"], 1), round(plan["va_emp"], 1)), (159.6, 101.7, 29.0))
+        self.assertAlmostEqual(plan["k_wage"], round(plan["rev_emp_rate"], 1) / 109.8, delta=0.001)
+        self.assertLess(plan["fund"], form["fund"])
+        self.assertLess(plan["labour_delta"], 0)
+        self.assertAlmostEqual(hc.max_headcount(1.02), 166.0, delta=0.05)
+        self.assertAlmostEqual(hc.max_headcount(109.8 / 100), 154.2, delta=0.05)  # the coefficient to the wage above 1: below the fact
+        text = hc.render([sources.HC_FORM_2027, sources.HC_TOTAL_2027])
+        self.assertEqual(text.count("\n"), len(hc.NOTES) + 2)  # the head, two rows and the notes
+        self.assertIn("98.4 %", text)
 
     def test_quarterly_paths_keep_the_year_of_the_form(self):
         """The form holds the year figures only: the net profit by quarter follows the cumulative profit from sales of the plan,
@@ -65,7 +111,9 @@ class PureHelpers(unittest.TestCase):
         va26 = [13.5, 28.5, 31.2, 23.6]
         path = sources.va_emp_path(va26)
         self.assertEqual(round(path[3] * sources.HC_TOTAL_2027, 6), sources.VA_TOTAL_2027)  # the year × the headcount = the form
-        self.assertEqual([round(b / a * 100, 1) for a, b in zip(va26, path)], [117.8, 117.9, 117.6, 117.8])  # one rate for every period
+        rate = sources.VA_TOTAL_2027 / sources.HC_TOTAL_2027 / va26[3] * 100  # 122,8 % after the revision of the headcount (117,8 % at 172)
+        for a, b in zip(va26, path):  # one rate for every period; the rounding to 0,1 takes up to 0,3 p.p. of the first quarter
+            self.assertAlmostEqual(b / a * 100, rate, delta=0.3)
         self.assertEqual((sources.form_value("milk_total", 2027), sources.form_value("milk_yield", 2027)), (9371, 7854))
         # in МОЛОКО 19 the yield is the gross milk yield less the milk fed to the calves, per a cow: 7 854 kg as in the form
         self.assertEqual(round((9371 - 103.2909) / 1180 * 1000), sources.form_value("milk_yield", 2027))
@@ -127,9 +175,9 @@ class PureHelpers(unittest.TestCase):
         data = {"revenue": (16387, 17332.1272), "hc": (154, sources.HC_TOTAL_2027)}
         value = lambda name: data[name.split("@")[0]][0 if name.endswith("@0") else 1]
         self.assertEqual(justify.render_text("Численность {hc%} при выручке {revenue} тыс. руб. ({revenue%}).", value),
-                         "Численность +11,7 % при выручке 17\u00a0332,1 тыс. руб. (+5,8 %).")
+                         "Численность +7,1 % при выручке 17\u00a0332,1 тыс. руб. (+5,8 %).")  # 165 to 154: the revised headcount
         self.assertEqual(justify.render_text("{revenue@0} → {revenue} ({revenueΔ})", value), "16\u00a0387,0 → 17\u00a0332,1 (+945,1)")
-        self.assertEqual(justify.render_text("{hc#} % к средней", value), "111,7 % к средней")
+        self.assertEqual(justify.render_text("{hc#} % к средней", value), "107,1 % к средней")
         with self.assertRaises(ValueError):
             justify.render_text("{hcΔ}", lambda name: "х")
         sheet = justify.Sheet.__new__(justify.Sheet)
@@ -558,7 +606,7 @@ class EndToEnd(unittest.TestCase):
         if not recalc.exists():
             self.skipTest("the recalculation is made by test_control_figures_after_recalculation")
         res = subprocess.run([PY, "-I", str(ROOT / "scripts" / "inject_cache.py"), str(self.build), str(recalc), str(final)],
-                             capture_output=True, text=True)
+                             capture_output=True, text=True, encoding="utf-8", errors="replace")
         self.assertEqual(res.returncode, 0, (res.stdout + res.stderr)[-800:])
         formulas, values = load_workbook(final), load_workbook(final, data_only=True)
         self.assertTrue(str(formulas["ВЫРУЧКА ТОВАРН 7.5"]["U29"].value).startswith("="))
@@ -570,7 +618,7 @@ class EndToEnd(unittest.TestCase):
             self.assertIn(b'fullCalcOnLoad="1"', after.read("xl/workbook.xml"))
         report = TMP / "verify_final.txt"
         res = subprocess.run([PY, "-I", str(ROOT / "scripts" / "bp" / "verify.py"), str(final), str(self.build.with_suffix(".registry.json")),
-                              str(report)], capture_output=True, text=True)
+                              str(report)], capture_output=True, text=True, encoding="utf-8", errors="replace")
         self.assertEqual(res.returncode, 0, report.read_text(encoding="utf-8")[-1500:])
 
     def test_justification_sheet_registry_and_growth_columns(self):
@@ -615,7 +663,7 @@ class EndToEnd(unittest.TestCase):
         # the content of the Word document: the same wording with Russian numbers
         doc_json = TMP / "doc_content.json"
         res = subprocess.run([PY, "-I", str(ROOT / "scripts" / "doc_content.py"), str(recalc), str(self.build.with_suffix(".registry.json")),
-                              str(doc_json)], capture_output=True, text=True)
+                              str(doc_json)], capture_output=True, text=True, encoding="utf-8", errors="replace")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         doc = json.loads(doc_json.read_text(encoding="utf-8"))
         self.assertEqual(len(doc["sections"]), 11)
@@ -679,6 +727,15 @@ class EndToEnd(unittest.TestCase):
             self.assertIn(figure, joined)
         self.assertNotIn("None", joined)  # a missing figure would show as the word None
         self.assertNotIn("{", joined)  # an unsubstituted placeholder of the text
+        # the labour paragraph: the revised headcount (against the form of 08.12.2026), its start from January, the revenue per a worker
+        from bp import justify
+        from bp.plan_text import fmt_ru as ru
+        labour = next(t for t in body if t.startswith("Труд и заработная плата."))
+        self.assertIn(f"— {ru(sources.HC_TOTAL_2027, '#,##0')} человек, прирост "
+                      f"{ru(sources.HC_TOTAL_2027 - sources.fact_value('hc'), '#,##0')} человек (", labour)
+        self.assertIn(f"с января — {ru(sources.HC_2027[0], '0.0')} человека", labour)
+        self.assertIn(f"({ru(round(sources.rev_emp_rate(sources.HC_TOTAL_2027), 1), '0.0')} %): темп не ниже уровня 2026 года", labour)
+        self.assertTrue(justify.HC_CUT > 0 and justify.K_REV < 1 < justify.K_VA)  # the wording of the justification follows it
         written = "\n".join(body) + "\n".join(c.text for t in doc.tables[5:] for row in t.rows for c in row.cells).lower()
         for word in ("калькулятор", "утверждённ", "утвержженн", "презентац", "техническ"):  # the plan is not "calculated by" side files
             self.assertNotIn(word, written, word)
@@ -694,7 +751,8 @@ class EndToEnd(unittest.TestCase):
         if not doc_json.exists():
             self.skipTest("the content JSON is built by test_control_figures_after_recalculation")
         out = TMP / "justification.docx"
-        res = subprocess.run([node, str(ROOT / "scripts" / "docx" / "render.js"), str(doc_json), str(out)], capture_output=True, text=True)
+        res = subprocess.run([node, str(ROOT / "scripts" / "docx" / "render.js"), str(doc_json), str(out)], capture_output=True, text=True,
+                             encoding="utf-8", errors="replace")
         self.assertEqual(res.returncode, 0, res.stderr)
         with zipfile.ZipFile(out) as z:
             xml = z.read("word/document.xml").decode("utf-8")
@@ -730,6 +788,17 @@ class EndToEnd(unittest.TestCase):
             self.assertIn(figure, unmarked, figure)  # the figures of form 6.8: a figure and its unit are not split
         for word in ("калькулятор", "утверждённ", "утвержженн", "презентац", "техническ"):
             self.assertNotIn(word, plain.lower(), word)
+        # the headcount of the plan and its difference from the form of 08.12.2026 are said with the figures of the model
+        from bp import justify
+        from bp.plan_text import INT, men, n, pc
+        ws68 = load_workbook(recalc_xlsx, data_only=True)[summary.S68]
+        hc27, rp26, rp27 = ws68["E51"].value, ws68["D53"].value, ws68["E53"].value
+        said = lambda prefix: "".join(p for b in doc["blocks"] if b["h"].startswith(prefix) for p in b["parts"])  # noqa: E731
+        self.assertIn(f"Численность — {n(hc27, INT)} {men(hc27)},", said("5."))
+        if justify.HC_CUT > 0:  # the headcount is revised: the speech asks to accept the form with this change
+            self.assertIn(f"численность — {n(hc27, INT)} вместо {n(justify.HC_FORM_2027, INT)} (форма «ТЭП (2)»",
+                          said("7."))
+            self.assertIn(f"({pc(rp26, rp27)}\u00a0%)", said("5."))
         node = shutil.which("node")
         pdfinfo = Path.home() / ".zcode" / "preinstalled-tools" / "production" / "bin" / "pdfinfo.exe"
         if not node or not (ROOT / "scripts" / "docx" / "node_modules" / "docx").exists():

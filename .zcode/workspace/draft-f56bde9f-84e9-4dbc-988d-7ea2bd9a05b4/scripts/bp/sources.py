@@ -137,6 +137,8 @@ FORM_ROWS = [
     ("feed_head", "Кормов на 1 условную голову", 62.8, 63.8, "ц к. ед.", "0.0"),
 ]
 AGRO_2026 = 4434  # the agricultural land of the estimate of 2026 (the form), га — the same as in the plan of 2027
+HC_ACTUAL_11M_2026 = 154.7  # the actual average headcount of January–November 2026 (the leading economist of the branch, 13.12.2026)
+REV_2027 = 17775.03  # the revenue of 2027 with VAT, thousand rubles: the total of the plan of sales (the form: 17 775)
 
 
 def form_value(key: str, year: int):
@@ -538,31 +540,59 @@ def fxp(fx_obj: Facts, prod: str, col: str) -> str:
 # ----------------------------------------------------------------------------------------------
 # Assumptions 2027
 # ----------------------------------------------------------------------------------------------
-HC_TOTAL_2027 = 172.0  # the average headcount of 2027 (the form, «ТЭП (2)»)
-HC_PATH = [175.7, 176.3, 176.9, 181.3, 182.3, 183.3, 183.4, 184.1, 184.8, 184.5, 184.1, 183.7]  # the shape of the presentation
-HC_2027 = [round(x * HC_TOTAL_2027 * 12 / sum(HC_PATH), 1) for x in HC_PATH]
-HC_2027[-1] = round(HC_TOTAL_2027 * 12 - sum(HC_2027[:-1]), 1)  # the average of the year is exactly HC_TOTAL_2027
+HC_FORM_2027 = 172.0  # the average headcount of 2027 in the form of 08.12.2026 (лист «ТЭП (2)», F54) — before the revision
+HC_TOTAL_2027 = 165.0  # the average headcount of 2027 after the revision of 13.12.2026 (see HC_REVISION)
+HC_REVISION = ("Пересмотрена 13.12.2026 по предложению ведущего экономиста филиала: в форме от 08.12.2026 — 172 чел., старт с января — "
+               "166,3 против 154,7 по факту за 11 месяцев 2026 года (октябрь–ноябрь — около 160 в месяц)")
+HC_PATH = [175.7, 176.3, 176.9, 181.3, 182.3, 183.3, 183.4, 184.1, 184.8, 184.5, 184.1, 183.7]  # the shape of the monthly path
+REV_EMP_MIN = 1.02  # the revenue per a worker of 2027: the lowest allowed share of the estimate of 2026 (the condition of the approval)
 WAGE_BASE = [[3020, 3050, 3080], [3160, 3190, 3220], [3280, 3315, 3350], [3470, 3500, 3530]]
 WAGE_TARGET_CUM = [3050.0, 3120.0, 3185.0, 3264.0]
 MATERIAL_SEASON_2026 = [1397, 1297, 1309, 1260, 1360, 2361, 4653, 4342, 3587, 2457, 1508, 2760]
 
 
-def calibrate_wages() -> list[float]:
-    """Monthly wages so that the fund-based cumulative average equals the target each quarter."""
+def headcount_path(total: float = None) -> list[float]:
+    """The monthly average headcount of 2027: the shape of HC_PATH (hiring for the seasonal field works from April, the maximum
+    in September) scaled so that the average of the year is `total` (HC_TOTAL_2027 by default)."""
+    total = HC_TOTAL_2027 if total is None else total
+    path = [round(x * total * 12 / sum(HC_PATH), 1) for x in HC_PATH]
+    path[-1] = round(total * 12 - sum(path[:-1]), 1)  # the average of the year is exactly the total
+    return path
+
+
+HC_2027 = headcount_path()
+
+
+def calibrate_wages(hc: list[float] = None) -> list[float]:
+    """Monthly wages so that the fund-based cumulative average equals the target each quarter (for the monthly headcount `hc`)."""
+    hc = HC_2027 if hc is None else hc
     wages: list[float] = []
     cum_fund = 0.0
     for qi in range(4):
         idx = list(range(qi * 3, qi * 3 + 3))
-        hc_cum = sum(HC_2027[: 3 * (qi + 1)])
+        hc_cum = sum(hc[: 3 * (qi + 1)])
         need_total = WAGE_TARGET_CUM[qi] * hc_cum / 1000
         need_q = need_total - cum_fund
-        base_q = sum(HC_2027[i] * WAGE_BASE[qi][i % 3] / 1000 for i in idx)
+        base_q = sum(hc[i] * WAGE_BASE[qi][i % 3] / 1000 for i in idx)
         lam = need_q / base_q
         for i in idx:
             w = round(WAGE_BASE[qi][i % 3] * lam, 1)
             wages.append(w)
-            cum_fund += HC_2027[i] * w / 1000
+            cum_fund += hc[i] * w / 1000
     return wages
+
+
+def payroll_fund(hc: list[float] = None) -> float:
+    """The payroll fund of the staff of the year, thousand rubles: the monthly headcount x the calibrated wage."""
+    hc = HC_2027 if hc is None else hc
+    return sum(h * w for h, w in zip(hc, calibrate_wages(hc))) / 1000
+
+
+def rev_emp_rate(total: float = None) -> float:
+    """The revenue per a worker of 2027 as a percentage of the estimate of 2026 (105,0 in the form); the condition of the
+    approval: not below 100 % — at least REV_EMP_MIN with a margin. `total` is the average headcount of the year."""
+    total = HC_TOTAL_2027 if total is None else total
+    return REV_2027 / total / fact_value("rev_emp") * 100
 
 
 # net-profit bridge by quarter (thousand rub): state subsidies are the balancing item
@@ -670,10 +700,12 @@ def build_assumptions(wb, fx_obj: Facts) -> Asm:
         ("profit_total", "Прибыль от реализации", None, "тыс. руб.", "Выручка − НДС − себестоимость"),
         ("net_total", "Чистая прибыль (цель)", NET_TOTAL_2027, "тыс. руб.", FORM + ", 2027 план"),
         ("wage_total", "Среднемесячная заработная плата (цель)", 3264.0, "руб.", FORM + ", 2027 план"),
-        ("hc_total", "Среднесписочная численность (цель)", HC_TOTAL_2027, "чел.", FORM + ", 2027 план"),
-        ("rev_emp", "Выручка на 1 работающего (цель)", None, "тыс. руб./чел.", "Расчёт: выручка / численность"),
+        ("hc_total", "Среднесписочная численность (цель)", HC_TOTAL_2027, "чел.", HC_REVISION),
+        ("rev_emp", "Выручка на 1 работающего (цель)", None, "тыс. руб./чел.",
+         "Расчёт: выручка / численность; условие согласования — не ниже оценки 2026 года с запасом в пару процентов"),
         ("va_emp", "Добавленная стоимость на 1 работающего (цель)", VA_TOTAL_2027 / HC_TOTAL_2027, "тыс. руб./чел.",
-         FORM + ", 2027 план: добавленная стоимость 4 780 тыс. руб. на " + f"{HC_TOTAL_2027:,.0f}".replace(",", " ") + " чел."),
+         f"{FORM} (численность — после пересмотра 13.12.2026): добавленная стоимость 4 780 тыс. руб. на {HC_TOTAL_2027:.0f} чел.; "
+         f"в форме от 08.12.2026 — на {HC_FORM_2027:.0f} чел."),
         ("vp_comp", "Валовая продукция в сопоставимых ценах (форма сх)", VP_2027["total"], "тыс. руб.", FORM + ", 2027 план"),
         ("vp_comp_crop", "  в т.ч. растениеводство", VP_2027["crop"], "тыс. руб.", FORM + ", 2027 план"),
         ("vp_comp_liv", "  в т.ч. животноводство", VP_2027["liv"], "тыс. руб.", FORM + ", 2027 план"),

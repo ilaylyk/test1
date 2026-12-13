@@ -12,12 +12,15 @@ from openpyxl import load_workbook
 sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # the isolated mode (-I) does not add the script directory
 from bp.justify import KNOWN, NBSP, PH, Values, render_text  # noqa: E402
-from bp.sources import HC_2027, HC_Q_CUM, HC_TOTAL_2027, NET_PATH_CELLS, VA_TOTAL_2027, calibrate_wages, fact_value, net_path, va_emp_path  # noqa: E402
+from bp.labor import AUP_2026, WORKERS_SHARE  # noqa: E402
+from bp.sources import (HC_2027, HC_Q_CUM, HC_TOTAL_2027, NET_PATH_CELLS, REV_EMP_MIN, VA_TOTAL_2027, fact_value, net_path,  # noqa: E402
+                        payroll_fund, va_emp_path)
 
 ERRORS = ("#DIV/0!", "#REF!", "#VALUE!", "#NAME?", "#N/A", "#NUM!", "#NULL!", "Err:")
-FUND27 = sum(h * w for h, w in zip(HC_2027, calibrate_wages())) / 1000  # the payroll fund of the staff of 2027, thousand rubles
+HC26 = fact_value("hc")  # the average headcount of the estimate of 2026 (154,0)
+FUND27 = payroll_fund()  # the payroll fund of the staff of 2027, thousand rubles
 FUND_ALL27 = FUND27 + 84  # with the contractors and the external part-timers
-HC27_GROWTH = round(HC_TOTAL_2027 / 154.0 * 100, 1)  # to the estimate of 2026 (154.0)
+HC27_GROWTH = round(HC_TOTAL_2027 / HC26 * 100, 1)  # to the estimate of 2026
 
 REV75, COST74, FIN76, PLAN77 = "ВЫРУЧКА ТОВАРН 7.5", "СЕБЕСТ ТОВАРНОЙ 7.4", "ФИН ПЛАН 7.6", "ПЛАН РЕАЛИЗ 7.7"
 ASM, FACT = "К_ДОПУЩЕНИЯ 2027", "К_ФАКТ 2026"
@@ -39,11 +42,15 @@ BUILT = (REV75, COST74, FIN76, PLAN77, ASM, FACT, "ВЫРУЧКА 2027", "СЕБ
          "К_МЗ 2027", "МАТЗАТРАТЫ на производство", "ЗАТРАТЫ НА ПРО-ВО и РЕАЛИЗАЦИЮ")
 TMV = ("G", "H", "J", "L", "N", "P", "R", "T", "V", "X", "Z", "AB")  # the months of ТАБЛИЦА 13
 REV, COST, VAT, PROFIT = 17775.03, 15617.81, 1616.54, 540.68  # the totals of the model (thousand rubles; the form: 17 775 / 15 618 / 541)
-# the figures of the form (лист «ТЭП (2)») against the summary form 6.8: the row -> (the estimate of 2026, the plan of 2027)
+REV_EMP27 = round(round(REV / HC_TOTAL_2027, 1) / 105.0 * 100, 1)  # as form 6.8 counts the rate of the revenue per a worker: its level rounded to 0,1 against 105,0
+# the share of АУП of form ТРУД 37: the number is rounded to a whole person, then divided by the headcount; the growth column is the change in p.p.
+AUP_SHARE_CHANGE = round(round(AUP_2026 * HC_TOTAL_2027 / WORKERS_SHARE[1]) / HC_TOTAL_2027 * 100
+                         - round(AUP_2026 * HC26 / WORKERS_SHARE[1]) / HC26 * 100, 1)
+# the figures of the form (лист «ТЭП (2)»; the headcount of 2027 — the revision of 13.12.2026) against the summary form 6.8: the row -> (the estimate of 2026, the plan of 2027)
 FORM_68 = {6: (3794, 3974), 7: (1180, 1180), 8: (8758, 9371), 9: (7426, 7854), 12: (684.0, 776.9), 13: (725, 790), 14: (8148, 8808),
            15: (638.7, 693.2), 17: (840, 900), 18: (400, 400), 21: (400, 500), 24: (725, 675), 26: (50.7, 54.4), 29: (292.9, 284.0),
-           35: (9177, 14256), 36: (62.8, 63.8), 40: (22421.43, 23094.07), 41: (154, 172), 43: (16387, REV), 45: (14897, 16159),
-           46: (14532, COST), 47: (365, PROFIT), 49: (2.5, 3.5), 50: (94, 304.0), 51: (154, 172), 52: (2972.6, 3264.0),
+           35: (9177, 14256), 36: (62.8, 63.8), 40: (22421.43, 23094.07), 41: (154, HC_TOTAL_2027), 43: (16387, REV), 45: (14897, 16159),
+           46: (14532, COST), 47: (365, PROFIT), 49: (2.5, 3.5), 50: (94, 304.0), 51: (154, HC_TOTAL_2027), 52: (2972.6, 3264.0),
            53: (105.0, round(REV / HC_TOTAL_2027, 1)), 57: (5900, 13664), 58: (5900, 13664), 59: (0, 0), 60: (23.6, VA_TOTAL_2027 / HC_TOTAL_2027)}
 
 
@@ -237,6 +244,13 @@ def main() -> None:
             # a rate / a decimal figure — 0,06; an integer of the form (rounded in it) — 1,0; a total of the model — 0,5
             tol = 0.06 if abs(exp) < 1000 and isinstance(exp, float) and exp != int(exp) else 1.0 if isinstance(exp, int) else 0.5
             check(f"6.8!{col}{r} {str(name)[:46].strip()}", v(S68, f"{col}{r}"), exp, tol)
+    # the condition of the approval (the leading economist of the branch, 13.12.2026): the revenue per a worker of 2027 is not
+    # below the estimate of 2026 — at least REV_EMP_MIN of it; the headcount is the revised one in every form
+    check("6.8!J53 темп выручки на 1 работающего к оценке 2026, %", v(S68, "J53"), REV_EMP27, 0.05)
+    check(f"6.8!J53 темп выручки на 1 работающего не ниже {REV_EMP_MIN * 100:.0f} % (условие согласования)", 1 if v(S68, "J53") >= REV_EMP_MIN * 100 else 0, 1)
+    check("Т13!F57 темп выручки на 1 работающего = 6.8!J53", v(T13, "F57"), REV_EMP27, 0.05)
+    check("Т13!G90 численность января 2027 = путь К_ДОПУЩЕНИЯ 2027", v(T13, "G90"), HC_2027[0], 0.05)
+    check("Т13!AB90 численность декабря 2027 = путь К_ДОПУЩЕНИЯ 2027", v(T13, "AB90"), HC_2027[-1], 0.05)
     lines.append("--- Жёлтые листы производственной программы против формы сх (пересчёт bp/programme.py)")
     M19, P18, S20, ZAKL, R4Y = ("МОЛОКО 19", "ПРИВЕС 18", "СВОД ПРОИЗВОДСТВО 20", "ЗАГОТОВКА  КОРМОВ КОРМОЕДИНИЦ", "РАСТЕНИЕВОДСТВО 4")
     for label, cell, exp, tol in (("валовый надой 2027, т", "K26", FORM_68[8][1], 0.01), ("удой 2027, кг (надой за вычетом выпойки)", "G26", FORM_68[9][1], 0.05),
@@ -493,7 +507,7 @@ def main() -> None:
             ("54!I6 темп выручки", v("ПРИБЫЛЬ 54", "I6"), 108.5, 0.05), ("54!I11 темп прибыли от реализации", v("ПРИБЫЛЬ 54", "I11"), 148.1, 0.05),
             ("54!I25 темп чистой прибыли", v("ПРИБЫЛЬ 54", "I25"), 323.4, 0.05), ("54!I31 рентабельность продаж, п.п.", v("ПРИБЫЛЬ 54", "I31"), 0.8, 0.05),
             ("37!I7 темп численности", v(TRUD, "I7"), HC27_GROWTH, 0.05), ("37!I27 темп заработной платы", v(TRUD, "I27"), 109.8, 0.05),
-            ("37!I15 доля АУП, п.п.", v(TRUD, "I15"), 0.2, 0.05), ("7.4!E19 себестоимость 1 т мяса 2026 = затраты / тонны, руб.", v(COST74, "E19"), v(COST74, "F19") / v(COST74, "D19") * 1000, 0.5),
+            ("37!I15 доля АУП, п.п.", v(TRUD, "I15"), AUP_SHARE_CHANGE, 0.05), ("7.4!E19 себестоимость 1 т мяса 2026 = затраты / тонны, руб.", v(COST74, "E19"), v(COST74, "F19") / v(COST74, "D19") * 1000, 0.5),
             ("6.8!J49 рентабельность, п.п.", v(S68, "J49"), 1.0, 0.05),
             ("7.7!D49 темп прибыли животноводства", v(PLAN77, "D49"), round(v(PLAN77, "C49") / v(PLAN77, "B49") * 100, 1), 0.05),
             ("Т13!F22 темп площади зерновых и зернобобовых", v(T13, "F22"), 107.1, 0.05),
