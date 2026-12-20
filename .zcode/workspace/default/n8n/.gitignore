@@ -1,0 +1,6 @@
+# The secrets of the instance
+.env
+# Dumps made by scripts/backup.sh
+backups/
+__pycache__/
+*.pyc
