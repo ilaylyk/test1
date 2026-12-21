@@ -1,0 +1,10 @@
+node_modules/
+# third-party documents downloaded for reference and rendered previews
+in/
+render/
+# generated deliverables
+out/*
+!out/.gitkeep
+# client files hold requisites and names of real people; only the example is tracked
+data/clients/*
+!data/clients/example.json
