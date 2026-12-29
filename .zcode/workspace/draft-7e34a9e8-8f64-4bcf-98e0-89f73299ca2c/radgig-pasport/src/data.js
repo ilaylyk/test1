@@ -15,13 +15,15 @@ const REQUIRED_VALUES = [
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
 // `client` is optional and carries what must stay out of a repository: the report year,
-// the assumed requisites and the answers. Returns a deep copy; the inputs are not modified.
+// the assumed requisites and the answers, and may also hold what is specific to one
+// organisation – `overrides` (whole value blocks), `notes` (what exactly is still missing
+// for a question) and `confirmations`. Returns a deep copy; the inputs are not modified.
 function prepare(base, client = {}) {
   const data = structuredClone(base);
   const meta = { ...base.meta, ...client.meta };
   // A deep copy: the derived fields below must not leak into the caller's answers.
   const answers = structuredClone({ ...(base.answers || {}), ...(client.answers || {}) });
-  const values = base.values || {};
+  const values = structuredClone(base.values || {});
 
   const missing = REQUIRED_VALUES.filter((key) => !(key in values));
   const problems = [...missing];
@@ -40,6 +42,25 @@ function prepare(base, client = {}) {
     }
     data.questions[key].assumed = structuredClone(assumed);
   }
+  for (const [key, note] of Object.entries(client.notes || {})) {
+    if (!isObject(base.questions[key])) {
+      throw new Error(`The client file notes an unknown question "${key}"`);
+    }
+    data.questions[key].need = note;
+  }
+  for (const [key, block] of Object.entries(client.overrides || {})) {
+    if (!(key in base.values)) {
+      throw new Error(`The client file overrides an unknown value block "${key}"`);
+    }
+    values[key] = structuredClone(block);
+  }
+  // A plan answered with a list is the whole list of item 19, not an addition to the model one.
+  if (Array.isArray(answers.plan) && !("p19" in (client.overrides || {}))) {
+    values.p19 = answers.plan.map(String);
+  }
+  if (Array.isArray(client.confirmations)) {
+    data.confirmations = [...client.confirmations];
+  }
 
   answers.year = String(meta.report_year);
   // "И.О.Фамилия" is derived from the full name so the signature blocks never disagree with item 2.
@@ -51,6 +72,7 @@ function prepare(base, client = {}) {
   }
 
   data.answers = answers;
+  data.values = values;
   data.meta = { ...meta, numbering: meta.numbering || base.question_order || [] };
   data.meta.description = meta.description || `Паспорт за ${meta.report_year} год`;
   return data;

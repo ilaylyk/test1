@@ -7,8 +7,9 @@
 // Column widths in points as measured in the source PDF (the table is 468.4 pt wide).
 // Items 10.1 and 10.2: the first column of the blank form (70.7 pt) is sized for the header
 // alone; a typed "Производственный радиационный контроль" does not fit it, so the free width is
-// moved there from the data columns and the table keeps its overall width.
-const CONTROL_COLS = [100, 110, 100, 80, 78.4];
+// moved there from the data columns and the table keeps its overall width. The last column is
+// wide enough for "Мингорисполкома" (79.4 pt at 10 pt).
+const CONTROL_COLS = [100, 102, 100, 80, 86.4];
 
 // Item 6: in the blank form the header "Численность" (54.9 pt) sits in a 55.5 pt column without
 // any padding, so the typed copy moves 6.5 pt there from the wide first column.

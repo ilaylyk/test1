@@ -37,8 +37,23 @@ def main(docx_path, out_dir, dpi=80):
     subprocess.run(["pdftoppm", "-r", str(dpi), "-png", pdf_path, prefix], check=True)
     pages = sorted(n for n in os.listdir(out_dir) if n.startswith("page") and n.endswith(".png"))
     print(f"{pdf_path}: {len(pages)} page(s) at {dpi} dpi")
-    return pdf_path, pages
+
+    # A page that carries nothing but its number is a layout bug, not a page.
+    import re
+
+    import pdfplumber
+
+    with pdfplumber.open(pdf_path) as pdf:
+        blank = [
+            number
+            for number, page in enumerate(pdf.pages, start=1)
+            if not re.sub(r"[\d\s]", "", page.extract_text() or "")
+        ]
+    if blank:
+        print(f"BLANK PAGES: {blank}")
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 80)
+    sys.exit(main(sys.argv[1], sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 80))

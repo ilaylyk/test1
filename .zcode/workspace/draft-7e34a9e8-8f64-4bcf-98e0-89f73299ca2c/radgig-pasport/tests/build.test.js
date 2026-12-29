@@ -95,8 +95,8 @@ test("the draft highlights what was typed and numbers the open questions", async
   assert.match(xml, /w:highlight w:val="magenta"/);
   assert.match(xml, /w:highlight w:val="red"/);
   assert.ok(!xml.includes("{{"), "a raw token leaked into the document");
-  assert.equal(resolver.order.length, 16);
-  assert.match(questions, /Открытых вопросов: 16\./);
+  assert.equal(resolver.order.length, 20);
+  assert.match(questions, /Открытых вопросов: 20\./);
 });
 
 test("the final build from full answers carries no marks and no highlighting", async () => {
@@ -145,28 +145,35 @@ test("a partly filled final build names exactly the questions that are still ope
   await assert.rejects(render(data, mark.FINAL), /Unresolved placeholders[\s\S]*"staff"[\s\S]*"devices"/);
 });
 
-test("an optional line: numbered in the draft, dropped when unanswered, expanded from a list", async () => {
+test("an unanswered plan line: numbered in the draft, dropped from the final document", async () => {
   const numbered = (xml, number) => xml.includes(`>${number}. </w:t>`);
 
   const draftDoc = await render(draft(), mark.DRAFT);
-  assert.ok(numbered(draftDoc.xml, 6), "the draft shows the optional line as item 6");
-  assert.match(draftDoc.text, /6\. \[15\]/);
+  assert.ok(numbered(draftDoc.xml, 6), "the draft shows the plan line as item 6");
+  assert.match(draftDoc.text, /6\. \[19\]/);
 
   const unanswered = await render(filled({ plan: undefined }), mark.FINAL);
-  assert.ok(!numbered(unanswered.xml, 6), "an unanswered optional line disappears");
+  assert.ok(!numbered(unanswered.xml, 6), "an unanswered plan line disappears");
   assert.ok(numbered(unanswered.xml, 5));
-
-  const listed = await render(filled(), mark.FINAL);
-  assert.ok(numbered(listed.xml, 6));
-  assert.ok(numbered(listed.xml, 7));
-  assert.ok(!numbered(listed.xml, 8));
-  assert.ok(listed.text.includes("Поверка дозиметра до 01.07.2027"));
-  assert.ok(listed.text.includes("Актуализация инструкции по радиационной безопасности"));
 });
 
-test("the body ends with a paragraph, never with a table", async () => {
+test("a plan answered with a list is the whole list of item 19", async () => {
+  const own = await render(filled(), mark.FINAL);
+  // Item 20 numbers its lines 1–5 as well, so only the text of item 19 is inspected.
+  const item19 = own.text.slice(own.text.indexOf("19. Основные запланированные"), own.text.indexOf("20. Приложения"));
+  assert.match(item19, /безопасности1\. Поверка дозиметра до 01\.07\.2027/);
+  assert.match(item19, /2\. Актуализация инструкции по радиационной безопасности/);
+  assert.doesNotMatch(item19, /3\. /);
+  assert.ok(!own.text.includes("Ежегодные периодические медицинские осмотры"), "the model list gave way to the client's plan");
+});
+
+test("the body ends with a hair-thin paragraph, never with a table", async () => {
   const { xml } = await render(draft(), mark.DRAFT);
-  assert.match(xml, /<\/w:tbl><w:p>[\s\S]*?<\/w:p><w:sectPr/);
+  // One point high and one point tall: an empty line of normal height here can make a blank page.
+  const tail = xml.slice(xml.lastIndexOf("</w:tbl>"));
+  assert.match(tail, /^<\/w:tbl><w:p><w:pPr><w:spacing w:after="0" w:before="0" w:line="20" w:lineRule="exact"\/>/);
+  assert.match(tail, /<w:sz w:val="2"\/>/);
+  assert.match(tail, /<\/w:p><w:sectPr/);
 });
 
 test("the page is A4 with the 20/20/25/20 mm margins of the form", async () => {

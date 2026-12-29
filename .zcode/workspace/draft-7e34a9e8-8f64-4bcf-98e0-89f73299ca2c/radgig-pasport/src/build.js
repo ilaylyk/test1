@@ -108,12 +108,12 @@ function runsFrom(segments, { size, mark, bold = false }) {
   return runs.length > 0 ? runs : [formRun("", { size })];
 }
 
-function paragraph(children, { align = ALIGN.justify, firstLine, left, right, hanging, before = 0, after = 0, keepNext, border } = {}) {
+function paragraph(children, { align = ALIGN.justify, firstLine, left, right, hanging, before = 0, after = 0, line = 240, lineRule = LineRuleType.AUTO, keepNext, border } = {}) {
   const hasIndent = Boolean(firstLine || left || right || hanging);
   return new Paragraph({
     alignment: align,
     indent: hasIndent ? { firstLine, left, right, hanging } : undefined,
-    spacing: { line: 240, lineRule: LineRuleType.AUTO, before, after },
+    spacing: { line, lineRule, before, after },
     // `undefined` (not `false`) lets a TableRow set keep-with-next on the cell paragraphs.
     keepNext: keepNext || undefined,
     border,
@@ -444,8 +444,9 @@ async function buildDocument(data, { mark = MARK.DRAFT } = {}) {
             ],
           }),
         },
-        // A body must not end with a table, hence the trailing empty paragraph.
-        children: [...body, paragraph([formRun("")])],
+        // A body must not end with a table. The paragraph that closes it is kept one point
+        // high: a normal empty line after a table that ends at the page bottom makes a blank page.
+        children: [...body, paragraph([formRun("", { size: 2 })], { before: 0, after: 0, line: 20, lineRule: LineRuleType.EXACT })],
       },
     ],
   });
