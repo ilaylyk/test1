@@ -1,0 +1,9 @@
+# English tracker tooling. Python 3.12 environment:
+#   uv venv english/.venv --python 3.12
+#   uv pip install --python english/.venv/Scripts/python.exe -r english/requirements.txt
+edge-tts==7.4.3
+faster-whisper==1.2.1
+# 19.x removed the metadata_errors argument that faster-whisper 1.2.1 passes to av.open()
+av==18.1.1
+genanki==0.13.1
+pytest==9.2.0
